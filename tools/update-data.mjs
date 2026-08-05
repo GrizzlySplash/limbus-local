@@ -13,11 +13,28 @@ const ARCHIVUM_THEME_URL = "https://www.archivum.dev/ko/limbus/themePacks";
 
 const THEME_SECTION_LABELS = new Set([
   "그 밖의 이야기 테마",
-  "경험기억",
   "공격 유형 테마",
   "죄악 속성 테마",
   "키워드 테마",
 ]);
+
+const THEME_PACK_OVERRIDES = {
+  경험기억: {
+    normalFloors: [5],
+    hardFloors: [5, 6, 7, 8, 9, 10],
+    length: "6",
+    imagePath: "./assets/catalog/themes/mnestic-experience.png",
+    assetSource: "https://limbuscompany.wiki.gg/images/Mnestic_Experience_Theme_Pack.png?a1c68a",
+    exclusiveGiftNames: [
+      "N사 고정팀 가방",
+      "오랏줄",
+      "창포검",
+      "바스라진 목제 형구",
+      "민무늬 코등이",
+      "백자연적",
+    ],
+  },
+};
 
 const NEW_GIFT_KOREAN_NAMES = {
   "Spiderweb Entangled in Red": "붉게 얽힌 거미집",
@@ -464,11 +481,23 @@ function parseNamuThemePacks(html) {
 
 function attachArchivumThemeAssets(themePacks, archivumThemes) {
   const byName = new Map(archivumThemes.map((pack) => [normalizeName(pack.name), pack]));
+  const defaultFeaturedGiftGameIds = archivumThemes.find((pack) => String(pack.ID) === "1001")?.featuredGifts ?? [];
   return themePacks
     .filter((pack) => !THEME_SECTION_LABELS.has(pack.name))
     .map((pack) => {
       const archivumPack = byName.get(normalizeName(pack.name));
-      if (!archivumPack) return { ...pack, imagePath: "", _assetSource: "" };
+      if (!archivumPack) {
+        const override = THEME_PACK_OVERRIDES[pack.name];
+        if (!override) return { ...pack, imagePath: "", _assetSource: "" };
+        const { assetSource, exclusiveGiftNames, ...fields } = override;
+        return {
+          ...pack,
+          ...fields,
+          _assetSource: assetSource,
+          _availableGiftGameIds: unique(defaultFeaturedGiftGameIds.map(String)),
+          _exclusiveGiftNames: exclusiveGiftNames,
+        };
+      }
       return {
         ...pack,
         gameId: String(archivumPack.ID),
@@ -944,15 +973,18 @@ async function main() {
   const giftByGameId = new Map(gifts.map((gift) => [String(gift.gameId), gift.id]));
   const themePacks = attachArchivumThemeAssets(parseNamuThemePacks(namuMirrorHtml), themePackData.themePacks).map((pack) => {
     const giftIds = unique(pack.giftNames.map((name) => giftByName.get(normalizeName(name))));
+    const namedExclusiveGiftIds = pack._exclusiveGiftNames
+      ? unique(pack._exclusiveGiftNames.map((name) => giftByName.get(normalizeName(name))))
+      : giftIds;
     const availableGiftIds = unique([
       ...(pack._availableGiftGameIds ?? []).map((id) => giftByGameId.get(id)),
       ...giftIds,
     ]);
     const exclusiveGiftIds = unique([
       ...(pack._exclusiveGiftGameIds ?? []).map((id) => giftByGameId.get(id)),
-      ...giftIds,
+      ...namedExclusiveGiftIds,
     ]);
-    const { _availableGiftGameIds, _exclusiveGiftGameIds, ...record } = pack;
+    const { _availableGiftGameIds, _exclusiveGiftGameIds, _exclusiveGiftNames, ...record } = pack;
     return {
       ...record,
       giftIds,
