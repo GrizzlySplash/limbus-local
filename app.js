@@ -5,6 +5,7 @@ import { decodePlanCode, encodePlanCode } from "./plan-code.js";
 const STORAGE_KEY = "limbus-local-state-v1";
 const MEDIA_DB = "limbus-local-media-v1";
 const MEDIA_STORE = "images";
+const INITIAL_DEPLOYMENT_LIMIT = 7;
 const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost"]);
 const CAN_UPDATE_CATALOG = LOCAL_HOSTNAMES.has(location.hostname);
 
@@ -663,22 +664,27 @@ function deckAnalysis(deck) {
 }
 
 function renderDeploymentOrder(deck) {
+  const activeOrder = orderedDeckSlots(deck).filter(({ slot }) => slot.enabled);
+  const activeIndexBySinner = new Map(activeOrder.map(({ sinner }, index) => [sinner.id, index]));
+  const reserveCount = Math.max(0, activeOrder.length - INITIAL_DEPLOYMENT_LIMIT);
   return `
     <section class="panel deployment-panel">
-      <div class="panel-head"><h2>출전 순서</h2><span class="muted small">덱 코드의 출전 여부와 순서에 사용</span></div>
+      <div class="panel-head"><h2>출전 순서</h2><span class="muted small">최초 출격 ${Math.min(activeOrder.length, INITIAL_DEPLOYMENT_LIMIT)}명${reserveCount ? ` · 연속전투 예비 ${reserveCount}명` : ""}</span></div>
       <div class="panel-body deployment-list">
-        ${orderedDeckSlots(deck).map(({ sinner, slot }, index, items) => {
+        ${SINNERS.map((sinner) => {
+          const slot = deck.slots[sinner.id];
           const identity = identityById(slot.identityId);
+          const activeIndex = activeIndexBySinner.get(sinner.id) ?? -1;
           return `
             <div class="deployment-item${slot.enabled ? " active" : ""}">
               <button class="deployment-toggle" data-action="toggle-deployment" data-sinner-id="${sinner.id}" title="출전 여부 변경">
-                <span>${slot.enabled ? String(slot.order).padStart(2, "0") : "--"}</span>
-                <strong>${escapeHtml(sinner.name)}</strong>
-                <small>${escapeHtml(identity?.name ?? "인격 미선택")}</small>
+                <span class="deployment-order${slot.enabled && slot.order > INITIAL_DEPLOYMENT_LIMIT ? " reserve" : ""}">${slot.enabled ? String(slot.order).padStart(2, "0") : "--"}</span>
+                ${imageMarkup(identity?.imageId, identity?.name ?? "인격 미선택", sinner.name.slice(0, 1), "deployment-portrait", identity?.imagePath, identity?.imagePosition)}
+                <strong title="${escapeHtml(identity?.name ?? "인격 미선택")}">${escapeHtml(identity?.name ?? "인격 미선택")}</strong>
               </button>
               <div class="deployment-actions">
-                <button class="icon-button" data-action="move-deployment" data-sinner-id="${sinner.id}" data-direction="up" title="앞 순서로" ${index === 0 ? "disabled" : ""}>${icon("left")}</button>
-                <button class="icon-button" data-action="move-deployment" data-sinner-id="${sinner.id}" data-direction="down" title="뒤 순서로" ${index === items.length - 1 ? "disabled" : ""}>${icon("right")}</button>
+                <button class="icon-button" data-action="move-deployment" data-sinner-id="${sinner.id}" data-direction="up" title="편성 순서 앞으로" ${activeIndex <= 0 ? "disabled" : ""}>${icon("left")}</button>
+                <button class="icon-button" data-action="move-deployment" data-sinner-id="${sinner.id}" data-direction="down" title="편성 순서 뒤로" ${activeIndex < 0 || activeIndex === activeOrder.length - 1 ? "disabled" : ""}>${icon("right")}</button>
               </div>
             </div>`;
         }).join("")}
@@ -834,6 +840,7 @@ function renderPlanEditor(deck) {
     ? floor.targetGiftIds.filter((id) => !selectedPackGiftSet.has(id))
     : [];
   const remainingPackGiftCount = selectedPackGiftIds.filter((id) => !floor.targetGiftIds.includes(id)).length;
+  const deploymentAnalysis = deckAnalysis(deck);
   const recommendations = recommendedGifts(deck, plan, selectedPack ? selectedPackGiftSet : null);
   return `
     <div class="page-header">
@@ -866,7 +873,7 @@ function renderPlanEditor(deck) {
     </section>
 
     <section class="panel recommendation-panel">
-      <div class="panel-head"><h2>현재 덱과 맞는 기프트</h2><span class="muted small">인격 키워드와 기프트 분류를 자동 비교</span></div>
+      <div class="panel-head"><h2>현재 덱과 맞는 기프트</h2><span class="muted small">출전 ${deploymentAnalysis.activeCount}명 기준 · 비출전 인격 제외</span></div>
       <div class="panel-body recommendation-list">
         ${recommendations.length ? recommendations.map(({ gift, matches }) => `
           <article class="recommendation-item">
@@ -1510,7 +1517,7 @@ function toggleDeployment(sinnerId) {
 
 function moveDeployment(sinnerId, direction) {
   const deck = selectedDeck();
-  const ordered = orderedDeckSlots(deck);
+  const ordered = orderedDeckSlots(deck).filter(({ slot }) => slot.enabled);
   const index = ordered.findIndex(({ sinner }) => sinner.id === sinnerId);
   const target = direction === "up" ? index - 1 : index + 1;
   if (index < 0 || target < 0 || target >= ordered.length) return;
