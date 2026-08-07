@@ -28,15 +28,41 @@ export function createPlanFloors(incoming = []) {
       floor: index + 1,
       targetPackId: String(source.targetPackId ?? ""),
       targetPack: String(source.targetPack ?? ""),
+      useObservation: source.useObservation === true,
+      priorityPackIds: Array.isArray(source.priorityPackIds) ? [...new Set(source.priorityPackIds.filter(Boolean))].slice(0, 3) : [],
+      avoidPackIds: Array.isArray(source.avoidPackIds) ? [...new Set(source.avoidPackIds.filter(Boolean))].slice(0, 3) : [],
       notes: String(source.notes ?? ""),
       targetGiftIds: Array.isArray(source.targetGiftIds) ? source.targetGiftIds : [],
       complete: source.complete === true,
+      actualPackId: String(source.actualPackId ?? ""),
+      runtimeNotes: String(source.runtimeNotes ?? ""),
     };
   });
 }
 
 export function activePlanFloors(plan) {
   return (plan?.floors ?? []).slice(0, planFloorCount(plan));
+}
+
+export function isAdaptiveFloor(plan, floorNumber) {
+  const mode = runModeForPlan(plan);
+  const floor = Number(floorNumber);
+  return (mode === "PARALLEL" || mode === "EXTREME") && floor >= 6 && floor <= 10;
+}
+
+export function floorPlanState(plan, floor) {
+  if (!floor) return "empty";
+  const hasTargets = Array.isArray(floor.targetGiftIds) && floor.targetGiftIds.length > 0;
+  const hasNotes = Boolean(String(floor.notes ?? "").trim());
+  if (isAdaptiveFloor(plan, floor.floor)) {
+    const hasRoute = floor.useObservation
+      ? Boolean(floor.targetPackId)
+      : Array.isArray(floor.priorityPackIds) && floor.priorityPackIds.length > 0;
+    if (hasRoute && (hasTargets || hasNotes)) return "ready";
+    return hasRoute || hasTargets || hasNotes || floor.avoidPackIds?.length ? "partial" : "empty";
+  }
+  if (floor.targetPackId && (hasTargets || hasNotes)) return "ready";
+  return floor.targetPackId || hasTargets || hasNotes ? "partial" : "empty";
 }
 
 function isObservableThemePack(pack) {
