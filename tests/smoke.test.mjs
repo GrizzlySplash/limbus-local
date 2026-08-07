@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(await readFile(path.join(root, "data", "catalog.json"), "utf8"));
 
 assert.equal(catalog.identities.length, 184, "인격 수가 예상과 다릅니다.");
-assert.equal(catalog.egos.length, 108, "E.G.O 수가 예상과 다릅니다.");
+assert.equal(catalog.egos.length, 109, "E.G.O 수가 예상과 다릅니다.");
 assert.equal(catalog.gifts.length, 441, "현행 거울 던전 기프트 수가 예상과 다릅니다.");
 assert.ok(catalog.themePacks.length >= 90, "현재 거울 던전 테마팩이 충분히 등록되지 않았습니다.");
 
