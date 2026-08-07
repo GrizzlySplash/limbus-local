@@ -1,7 +1,7 @@
-import { decodeTeamCode, encodeTeamCode } from "./team-code.js";
-import { RUN_MODES, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, runModeById, runModeForPlan, themeGiftCandidateIds } from "./planner-rules.js";
-import { decodePlanCode, encodePlanCode } from "./plan-code.js";
-import { APP_RELEASE } from "./release-notes.js";
+import { decodeTeamCode, encodeTeamCode } from "./team-code.js?v=1.0.0";
+import { RUN_MODES, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, runModeById, runModeForPlan, themeGiftCandidateIds } from "./planner-rules.js?v=1.0.0";
+import { decodePlanCode, encodePlanCode } from "./plan-code.js?v=1.0.0";
+import { APP_RELEASE } from "./release-notes.js?v=1.0.0";
 
 const STORAGE_KEY = "limbus-local-state-v1";
 const MEDIA_DB = "limbus-local-media-v1";
@@ -13,7 +13,7 @@ document.title = `Limbus Local v${APP_RELEASE.version}`;
 
 async function loadBuiltInCatalog() {
   try {
-    const response = await fetch("./data/catalog.json", { cache: "no-store" });
+    const response = await fetch(`./data/catalog.json?v=${APP_RELEASE.version}`, { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     if (!Array.isArray(data.identities) || !Array.isArray(data.egos) || !Array.isArray(data.gifts)) {
