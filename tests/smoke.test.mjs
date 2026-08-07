@@ -4,7 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeTeamCode, encodeTeamCode, TEAM_CODE_SAMPLE } from "../team-code.js";
 import { decodePlanCode, encodePlanCode, PLAN_CODE_PREFIX } from "../plan-code.js";
-import { activePlanFloors, availableThemePacks, createPlanFloors, planFloorCount, themeGiftCandidateIds } from "../planner-rules.js";
+import { activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, themeGiftCandidateIds } from "../planner-rules.js";
+import { APP_RELEASE } from "../release-notes.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(await readFile(path.join(root, "data", "catalog.json"), "utf8"));
@@ -74,6 +75,10 @@ assert.equal(planFloorCount({ runMode: "NORMAL", floors }), 5);
 assert.equal(planFloorCount({ runMode: "PARALLEL", floors }), 10);
 assert.equal(planFloorCount({ runMode: "EXTREME", floors }), 15);
 assert.equal(activePlanFloors({ runMode: "EXTREME", floors }).length, 15);
+assert.equal(isAdaptiveFloor({ runMode: "EXTREME" }, 6), true);
+assert.equal(isAdaptiveFloor({ runMode: "EXTREME" }, 5), false);
+assert.equal(floorPlanState({ runMode: "EXTREME" }, { floor: 6, priorityPackIds: ["theme-1"], targetGiftIds: [], notes: "회피 기준" }), "ready");
+assert.equal(floorPlanState({ runMode: "EXTREME" }, { floor: 6, priorityPackIds: [], targetGiftIds: [], notes: "" }), "empty");
 assert.ok(availableThemePacks(catalog.themePacks, { runMode: "NORMAL" }, 1).every((pack) => pack.normalFloors.includes(1)));
 assert.ok(availableThemePacks(catalog.themePacks, { runMode: "EXTREME" }, 15).every((pack) => pack.extremeFloors.includes(15)));
 for (const mode of ["NORMAL", "HARD", "PARALLEL", "EXTREME"]) {
@@ -115,9 +120,17 @@ await assert.rejects(() => decodeTeamCode("not-a-team-code"), /읽지 못했습�
 const sourcePlan = {
   name: "파열 평행중첩",
   runMode: "PARALLEL",
+  objective: "파열 기프트 완성",
   notes: "상점 우선",
+  observationNotes: "2층까지 핵심 기프트 확인",
+  skillReplacement: "1스킬을 2스킬로 교체",
+  closingNotes: "최종 보스 전 자원 보존",
   startGiftIds: ["gift-1"],
-  floors: createPlanFloors([{ targetPackId: "theme-standard-1", targetPack: "테스트", targetGiftIds: ["gift-2"], notes: "강화" }]),
+  floors: createPlanFloors([
+    { targetPackId: "theme-standard-1", targetPack: "테스트", targetGiftIds: ["gift-2"], notes: "강화" },
+    {}, {}, {}, {},
+    { priorityPackIds: ["theme-priority-1", "theme-priority-2"], avoidPackIds: ["theme-avoid-1"], notes: "관측 없이 우선순위 적용" },
+  ]),
   steps: [{ id: "temporary", text: "1층 상점 확인" }],
   completedStepIds: ["temporary"],
 };
@@ -126,7 +139,13 @@ assert.ok(planCode.startsWith(PLAN_CODE_PREFIX));
 const decodedPlan = decodePlanCode(planCode);
 assert.equal(decodedPlan.name, sourcePlan.name);
 assert.equal(decodedPlan.runMode, "PARALLEL");
+assert.equal(decodedPlan.objective, sourcePlan.objective);
+assert.equal(decodedPlan.observationNotes, sourcePlan.observationNotes);
+assert.equal(decodedPlan.skillReplacement, sourcePlan.skillReplacement);
+assert.equal(decodedPlan.closingNotes, sourcePlan.closingNotes);
 assert.equal(decodedPlan.floors[0].targetPackId, "theme-standard-1");
+assert.deepEqual(decodedPlan.floors[5].priorityPackIds, ["theme-priority-1", "theme-priority-2"]);
+assert.deepEqual(decodedPlan.floors[5].avoidPackIds, ["theme-avoid-1"]);
 assert.deepEqual(decodedPlan.steps, [{ text: "1층 상점 확인" }]);
 assert.equal(decodedPlan.completedStepIds, undefined, "플랜 코드는 실행 중 체크 상태를 포함하지 않아야 합니다.");
 assert.throws(() => decodePlanCode("not-a-plan-code"), /플랜 코드가 아닙니다/);
@@ -157,3 +176,6 @@ console.log(`PASS: 테마팩 ${catalog.themePacks.length}, NORMAL 5층 / 평행�
 console.log(`PASS: 덱 코드 공개 예제 및 왕복 변환`);
 console.log(`PASS: 플랜 코드 왕복 변환 및 진행 상태 제외`);
 console.log(`PASS: 로컬 이미지 ${assetPaths.size - missingAssets.length}/${assetPaths.size}개 (${missingAssets.length}개는 글자 대체 표시)`);
+assert.match(APP_RELEASE.version, /^\d+\.\d+\.\d+$/, "릴리스 버전은 SemVer 형식이어야 합니다.");
+assert.ok(APP_RELEASE.sections.length >= 4, "업데이트 노트에 주요 변경 영역이 있어야 합니다.");
+console.log(`PASS: Limbus Local v${APP_RELEASE.version} 업데이트 노트`);

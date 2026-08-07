@@ -1,6 +1,7 @@
 import { decodeTeamCode, encodeTeamCode } from "./team-code.js";
-import { RUN_MODES, activePlanFloors, availableThemePacks, createPlanFloors, planFloorCount, runModeById, runModeForPlan, themeGiftCandidateIds } from "./planner-rules.js";
+import { RUN_MODES, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, runModeById, runModeForPlan, themeGiftCandidateIds } from "./planner-rules.js";
 import { decodePlanCode, encodePlanCode } from "./plan-code.js";
+import { APP_RELEASE } from "./release-notes.js";
 
 const STORAGE_KEY = "limbus-local-state-v1";
 const MEDIA_DB = "limbus-local-media-v1";
@@ -8,6 +9,7 @@ const MEDIA_STORE = "images";
 const INITIAL_DEPLOYMENT_LIMIT = 7;
 const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost"]);
 const CAN_UPDATE_CATALOG = LOCAL_HOSTNAMES.has(location.hostname);
+document.title = `Limbus Local v${APP_RELEASE.version}`;
 
 async function loadBuiltInCatalog() {
   try {
@@ -55,6 +57,24 @@ const AFFINITIES = [
 const IDENTITY_GRADES = ["0", "00", "000"];
 const EGO_RANKS = ["ZAYIN", "TETH", "HE", "WAW", "ALEPH"];
 const GIFT_TIERS = ["I", "II", "III", "IV", "V", "EX"];
+const CORE_ARCHETYPE_TAGS = new Set(["화상", "출혈", "진동", "파열", "침잠", "호흡", "충전"]);
+const FACTION_TAG_RULES = [
+  { label: "엄지", aliases: ["THUMB FINGER"], pattern: /엄지/ },
+  { label: "검계", aliases: ["BLADE LINEAGE"], pattern: /검계/ },
+  { label: "검지", aliases: ["INDEX FINGER"], pattern: /검지/ },
+  { label: "중지", aliases: ["MIDDLE FINGER"], pattern: /중지/ },
+  { label: "약지", aliases: ["RING FINGER", "RING FINGER FAUVISM", "RING FINGER POINTILLISM", "RING FINGER PHYSICAL"], pattern: /약지/ },
+  { label: "흑운회", aliases: ["BLACK CLOUD"], pattern: /흑운회/ },
+  { label: "거미집", aliases: ["SPIDER HOUSE"], pattern: /거미집/ },
+  { label: "W사", aliases: ["W CORP"], pattern: /W사/i },
+  { label: "R사", aliases: ["R사"], pattern: /R사/i },
+  { label: "N사", aliases: ["N사", "N사 광신도"], pattern: /N사/i },
+  { label: "리우", aliases: ["LIU"], pattern: /리우/ },
+  { label: "세븐", aliases: ["SEVEN"], pattern: /세븐/ },
+  { label: "디에치", aliases: ["DIECI"], pattern: /디에치/ },
+  { label: "섕크", aliases: ["CINQ"], pattern: /섕크/ },
+  { label: "츠바이", aliases: ["ZWEI"], pattern: /츠바이/ },
+];
 const app = document.querySelector("#app");
 const modalRoot = document.querySelector("#modal-root");
 const toastRoot = document.querySelector("#toast-root");
@@ -70,7 +90,10 @@ let ui = {
   identityKeyword: "",
   catalogType: "identity",
   catalogSearch: "",
-  catalogLimit: 100,
+  catalogSinner: "",
+  catalogCategory: "",
+  catalogOwnedOnly: false,
+  catalogLimit: 60,
   floor: 0,
   runnerFloor: 0,
   updatingCatalog: false,
@@ -271,7 +294,11 @@ function createPlan(name = "HARD 플랜 1", source = {}) {
     name,
     difficulty: runModeById(runMode).difficulty,
     runMode,
+    objective: String(source.objective ?? ""),
     notes: String(source.notes ?? ""),
+    observationNotes: String(source.observationNotes ?? ""),
+    skillReplacement: String(source.skillReplacement ?? ""),
+    closingNotes: String(source.closingNotes ?? ""),
     startGiftIds: Array.isArray(source.startGiftIds) ? [...new Set(source.startGiftIds)] : [],
     floors: createPlanFloors(Array.isArray(source.floors) ? source.floors : []),
     steps: Array.isArray(source.steps)
@@ -279,6 +306,10 @@ function createPlan(name = "HARD 플랜 1", source = {}) {
       : [],
     completedStepIds: [],
     acquiredGiftIds: [],
+    giftEnhancements: {},
+    runnerNextAction: "",
+    runnerCurrency: 0,
+    runnerNotes: "",
     createdAt: nowIso(),
     updatedAt: nowIso(),
   };
@@ -287,14 +318,14 @@ function createPlan(name = "HARD 플랜 1", source = {}) {
 function initialState() {
   const deck = createDeck("첫 번째 덱");
   return {
-    version: 4,
+    version: 5,
     catalog: {
       identities: [],
       egos: [],
       gifts: [],
       themePacks: [],
     },
-    owned: { identityIds: [], egoIds: [] },
+    owned: { identityIds: [], egoIds: [], identityKnownIds: [], egoKnownIds: [] },
     decks: [deck],
     plans: [],
     selectedDeckId: deck.id,
@@ -354,11 +385,19 @@ function normalizeState(candidate) {
     plan.name = String(plan.name || "이름 없는 기프트 플랜");
     plan.runMode = runModeForPlan(plan);
     plan.difficulty = runModeById(plan.runMode).difficulty;
+    plan.objective = String(plan.objective ?? "");
     plan.notes = String(plan.notes ?? "");
+    plan.observationNotes = String(plan.observationNotes ?? "");
+    plan.skillReplacement = String(plan.skillReplacement ?? "");
+    plan.closingNotes = String(plan.closingNotes ?? "");
     plan.startGiftIds = Array.isArray(plan.startGiftIds) ? plan.startGiftIds : [];
     plan.steps = Array.isArray(plan.steps) ? plan.steps : [];
     plan.completedStepIds = Array.isArray(plan.completedStepIds) ? plan.completedStepIds : [];
     plan.acquiredGiftIds = Array.isArray(plan.acquiredGiftIds) ? plan.acquiredGiftIds : [];
+    plan.giftEnhancements = plan.giftEnhancements && typeof plan.giftEnhancements === "object" ? plan.giftEnhancements : {};
+    plan.runnerNextAction = String(plan.runnerNextAction ?? "");
+    plan.runnerCurrency = Math.max(0, Number(plan.runnerCurrency) || 0);
+    plan.runnerNotes = String(plan.runnerNotes ?? "");
     plan.floors = createPlanFloors(Array.isArray(plan.floors) ? plan.floors : []);
   }
 
@@ -373,7 +412,7 @@ function normalizeState(candidate) {
     : decks[0].id;
 
   return {
-    version: 4,
+    version: 5,
     catalog: {
       identities,
       egos: incomingEgos.filter((item) => !item.builtIn),
@@ -383,6 +422,12 @@ function normalizeState(candidate) {
     owned: {
       identityIds: Array.isArray(candidate.owned?.identityIds) ? candidate.owned.identityIds : [],
       egoIds: Array.isArray(candidate.owned?.egoIds) ? candidate.owned.egoIds : [],
+      identityKnownIds: Array.isArray(candidate.owned?.identityKnownIds)
+        ? candidate.owned.identityKnownIds
+        : Array.isArray(candidate.owned?.identityIds) ? candidate.owned.identityIds : [],
+      egoKnownIds: Array.isArray(candidate.owned?.egoKnownIds)
+        ? candidate.owned.egoKnownIds
+        : Array.isArray(candidate.owned?.egoIds) ? candidate.owned.egoIds : [],
     },
     decks,
     plans,
@@ -498,6 +543,7 @@ function parseFloorList(value, maximum = 15) {
 function icon(name) {
   const paths = {
     plus: '<path d="M12 5v14M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
     trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/>',
     download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
     upload: '<path d="M12 16V4M7 9l5-5 5 5M5 21h14"/>',
@@ -514,6 +560,14 @@ function icon(name) {
     star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.3L5.8 21 7 14.2l-5-4.9 6.9-1L12 2z"/>',
     left: '<path d="m15 18-6-6 6-6"/>',
     right: '<path d="m9 18 6-6-6-6"/>',
+    deck: '<path d="M4 4h16v16H4zM8 4v16M8 9h12M8 15h12"/>',
+    route: '<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h3a3 3 0 0 0 3-3V8a3 3 0 0 1 3-3h-1"/>',
+    library: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5zM4 6.5v13M8 7h8"/>',
+    target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M22 12h-3M12 22v-3M2 12h3"/>',
+    eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
+    swap: '<path d="m7 7 3-3 3 3M10 4v12M17 17l-3 3-3-3M14 20V8"/>',
+    flag: '<path d="M5 22V4M5 5h11l-1.5 3L16 11H5"/>',
+    filter: '<path d="M4 5h16M7 12h10M10 19h4"/>',
   };
   return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] ?? ""}</svg>`;
 }
@@ -521,9 +575,9 @@ function icon(name) {
 function imageMarkup(imageId, alt, fallback, className, imagePath = "", imagePosition = "center") {
   let image = "";
   if (imageId) {
-    image = `<img hidden data-image-id="${escapeHtml(imageId)}" alt="${escapeHtml(alt)}" style="object-position:${escapeHtml(imagePosition)}" />`;
+    image = `<img hidden loading="lazy" decoding="async" data-image-id="${escapeHtml(imageId)}" alt="${escapeHtml(alt)}" style="object-position:${escapeHtml(imagePosition)}" />`;
   } else if (imagePath) {
-    image = `<img src="${escapeHtml(imagePath)}" alt="${escapeHtml(alt)}" style="object-position:${escapeHtml(imagePosition)}" />`;
+    image = `<img loading="lazy" decoding="async" src="${escapeHtml(imagePath)}" alt="${escapeHtml(alt)}" style="object-position:${escapeHtml(imagePosition)}" />`;
   }
   const fallbackHidden = !imageId && imagePath ? " hidden" : "";
   return `<div class="${className}"><span${fallbackHidden}>${escapeHtml(fallback)}</span>${image}</div>`;
@@ -540,7 +594,7 @@ function toast(message, isError = false) {
 function render() {
   const deck = selectedDeck();
   app.innerHTML = `
-    <div class="app-shell">
+    <div class="app-shell tab-${ui.tab}">
       ${renderTopbar()}
       <div class="body-grid">
         ${renderSidebar()}
@@ -563,25 +617,26 @@ function renderTopbar() {
         <div class="brand-mark">L</div>
         <div class="brand-copy">
           <div class="brand-title">Limbus Local</div>
-          <div class="brand-subtitle">비공식 개인 덱 연구실</div>
+          <div class="brand-subtitle">덱 · 거울던전 연구실</div>
         </div>
       </div>
       <nav class="main-nav" aria-label="주요 화면">
-        ${navButton("deck", "덱 편성")}
-        ${navButton("plan", "기프트 플랜")}
-        ${navButton("catalog", "데이터 관리")}
+        ${navButton("deck", "덱 편성", "deck")}
+        ${navButton("plan", "런 플래너", "route")}
+        ${navButton("catalog", "도감 · 보유", "library")}
       </nav>
       <div class="top-actions">
         <div class="local-status"><span class="status-dot"></span>이 컴퓨터에 저장</div>
-        <button class="btn btn-quiet" data-action="export-backup" title="전체 백업 파일 만들기">${icon("download")}<span>백업</span></button>
-        <button class="btn btn-quiet" data-action="import-backup" title="백업 파일 불러오기">${icon("upload")}<span>복원</span></button>
+        <button class="release-trigger" data-action="show-release" title="v${APP_RELEASE.version} 업데이트 노트 보기"><span>BUILD</span><strong>${APP_RELEASE.version}</strong></button>
+        <button class="icon-button" data-action="export-backup" title="전체 백업 파일 만들기" aria-label="백업">${icon("download")}</button>
+        <button class="icon-button" data-action="import-backup" title="백업 파일 불러오기" aria-label="복원">${icon("upload")}</button>
       </div>
     </header>
   `;
 }
 
-function navButton(tab, label) {
-  return `<button class="nav-button${ui.tab === tab ? " active" : ""}" data-action="change-tab" data-tab="${tab}">${label}</button>`;
+function navButton(tab, label, iconName) {
+  return `<button class="nav-button${ui.tab === tab ? " active" : ""}" data-action="change-tab" data-tab="${tab}">${icon(iconName)}<span>${label}</span></button>`;
 }
 
 function renderSidebar() {
@@ -603,12 +658,26 @@ function renderSidebar() {
       <div class="deck-list">
         ${decks.length ? decks.map(renderDeckListItem).join("") : '<div class="muted small" style="padding: 12px;">검색 결과가 없습니다.</div>'}
       </div>
+      <div class="sidebar-library-summary">
+        ${renderOwnershipSummary("identity", "인격")}
+        ${renderOwnershipSummary("ego", "E.G.O")}
+        <button data-action="change-tab" data-tab="catalog">도감에서 정리</button>
+      </div>
     </aside>
   `;
 }
 
+function renderOwnershipSummary(type, label) {
+  const ownedIds = state.owned[type === "identity" ? "identityIds" : "egoIds"] ?? [];
+  const knownIds = state.owned[type === "identity" ? "identityKnownIds" : "egoKnownIds"] ?? [];
+  return knownIds.length
+    ? `<span><strong>${ownedIds.length}/${knownIds.length}</strong> 보유 ${label}</span>`
+    : `<span><strong>미설정</strong> 보유 ${label}</span>`;
+}
+
 function renderDeckListItem(deck) {
-  const meta = deck.tags?.length ? deck.tags.join(" · ") : "태그 없음";
+  const activeCount = Object.values(deck.slots ?? {}).filter((slot) => slot.enabled).length;
+  const meta = deck.tags?.length ? deck.tags.join(" · ") : `${activeCount}명 출전 · 플랜 ${(deck.planIds ?? []).length}개`;
   return `
     <div class="deck-list-item${deck.id === state.selectedDeckId ? " active" : ""}">
       <button class="deck-select" data-action="select-deck" data-id="${deck.id}">
@@ -628,13 +697,63 @@ function orderedDeckSlots(deck) {
   })).sort((a, b) => a.slot.order - b.slot.order || a.index - b.index);
 }
 
+function countIdentityTags(identities, extractor) {
+  const counts = new Map();
+  for (const identity of identities) {
+    for (const tag of uniqueStrings(extractor(identity))) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"));
+}
+
+function identityFactionTags(identity) {
+  const affiliations = new Set((identity.affiliation ?? []).map((value) => String(value).toUpperCase()));
+  const name = `${identity.name ?? ""} ${identity.fullName ?? ""}`;
+  return FACTION_TAG_RULES
+    .filter((rule) => rule.pattern.test(name) || rule.aliases.some((alias) => affiliations.has(alias.toUpperCase())))
+    .map((rule) => rule.label);
+}
+
+function identitySpecialTags(identity) {
+  const operationalText = [
+    identity.name,
+    identity.fullName,
+    ...(identity.skills ?? []).flatMap((skill) => [skill.name, ...(skill.effects ?? [])]),
+    ...(identity.passives ?? []).flatMap((passive) => [passive.name, passive.effect]),
+  ].filter(Boolean).join(" ");
+  return /탄환|장전|재장전|잔탄|마탄|흉탄/.test(operationalText) ? ["탄환"] : [];
+}
+
+function identityProfile(identities) {
+  const factionCounts = countIdentityTags(identities, identityFactionTags);
+  const archetypeCounts = countIdentityTags(identities, (identity) => (identity.keywords ?? []).filter((tag) => CORE_ARCHETYPE_TAGS.has(tag)));
+  const specialCounts = countIdentityTags(identities, identitySpecialTags);
+  const factionTags = factionCounts.filter(([, count]) => count >= 3);
+  const archetypeTags = archetypeCounts.filter(([, count]) => count >= 3);
+  const specialTags = specialCounts.filter(([, count]) => count >= 2);
+  const primaryTags = [...factionTags, ...archetypeTags, ...specialTags]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko"));
+  return {
+    factionCounts,
+    archetypeCounts,
+    specialCounts,
+    factionTags,
+    archetypeTags,
+    specialTags,
+    primaryTags,
+    recommendationTags: uniqueStrings([...archetypeTags, ...specialTags].map(([name]) => name)),
+  };
+}
+
 function deckAnalysis(deck) {
   const activeEntries = orderedDeckSlots(deck).filter((entry) => entry.slot.enabled);
   const identities = activeEntries.map((entry) => identityById(entry.slot.identityId)).filter(Boolean);
+  const profile = identityProfile(identities);
   const keywordCounts = new Map();
   const attackCounts = new Map();
   for (const identity of identities) {
-    for (const keyword of [...(identity.keywords ?? []), ...(identity.effectTags ?? [])]) {
+    for (const keyword of uniqueStrings([...(identity.keywords ?? []), ...(identity.effectTags ?? [])])) {
       keywordCounts.set(keyword, (keywordCounts.get(keyword) ?? 0) + 1);
     }
     for (const skill of identity.skills ?? []) {
@@ -660,7 +779,16 @@ function deckAnalysis(deck) {
     attackCounts: [...attackCounts.entries()].sort((a, b) => b[1] - a[1]),
     egoCosts,
     warnings,
+    ...profile,
   };
+}
+
+function renderDeckPortraitRail(deck, className = "deck-portrait-rail") {
+  const entries = orderedDeckSlots(deck).filter(({ slot }) => slot.enabled).slice(0, 7);
+  return `<div class="${className}" aria-label="출전 인격 미리보기">${entries.map(({ sinner, slot }) => {
+    const identity = identityById(slot.identityId);
+    return `<div title="${escapeHtml(`${sinner.name} · ${identity?.name ?? "인격 미선택"}`)}">${imageMarkup(identity?.imageId, `${sinner.name} ${identity?.name ?? "인격 미선택"}`, sinner.name.slice(0, 1), "deck-rail-portrait", identity?.imagePath, identity?.imagePosition)}</div>`;
+  }).join("")}</div>`;
 }
 
 function renderDeploymentOrder(deck) {
@@ -704,20 +832,40 @@ function renderDeckEditor(deck) {
     return { ...affinity, total };
   });
   const analysis = deckAnalysis(deck);
+  const topKeywords = analysis.primaryTags.slice(0, 4).map(([name]) => name);
+  const equippedEgoCount = SINNERS.reduce((sum, sinner) => sum + (deck.slots[sinner.id]?.egoIds?.length ?? 0), 0);
 
   return `
-    <div class="page-header">
+    <div class="page-header workspace-page-header">
       <div>
+        <div class="page-eyebrow">DECK WORKSPACE</div>
         <h1>덱 편성</h1>
-        <p>인격과 E.G.O를 고르고 게임 덱 코드와 운용 메모를 함께 보관합니다.</p>
+        <p>편성의 핵심과 운용 계획을 한 화면에서 점검합니다.</p>
       </div>
       <div class="page-actions">
-        <button class="btn ${plan ? "btn-teal" : ""}" data-action="goto-plan">${plan ? "연결된 플랜 보기" : "기프트 플랜 만들기"}</button>
+        <button class="btn ${plan ? "btn-teal" : "btn-primary"}" data-action="goto-plan">${icon("route")}${plan ? "연결된 플랜 보기" : "런 플랜 만들기"}</button>
       </div>
     </div>
 
-    <section class="panel">
-      <div class="panel-head"><h2>덱 정보</h2><span class="muted small">입력 후 다른 곳을 누르면 자동 저장</span></div>
+    <section class="workspace-overview deck-workspace-overview">
+      <div class="workspace-overview-copy">
+        <span class="workspace-kicker">현재 작업 덱</span>
+        <h2>${escapeHtml(deck.name)}</h2>
+        <p>${escapeHtml(deck.description || deck.strategy || "편성의 목적과 운용 메모를 기록해 두면 플래너에서도 함께 확인할 수 있습니다.")}</p>
+        <div class="workspace-metrics">
+          <span><strong>${analysis.activeCount}</strong> 출전</span>
+          <span><strong>${equippedEgoCount}</strong> E.G.O</span>
+          <span><strong>${plan ? "연결" : "없음"}</strong> 런 플랜</span>
+          <span><strong>${escapeHtml(topKeywords.join(" · ") || "혼합 편성")}</strong> 정체성</span>
+        </div>
+      </div>
+      ${renderDeckPortraitRail(deck)}
+    </section>
+
+    ${renderDeploymentOrder(deck)}
+
+    <details class="panel editor-disclosure">
+      <summary><span>${icon("edit")}덱 정보와 게임 코드</span><small>이름, 태그, 운용 메모, 가져오기 · 내보내기</small></summary>
       <div class="panel-body form-grid">
         <label class="field field-6"><span>덱 이름</span><input data-deck-field="name" value="${escapeHtml(deck.name)}" /></label>
         <label class="field field-6"><span>태그</span><input data-deck-field="tags" value="${escapeHtml(deck.tags.join(", "))}" placeholder="예: 침잠, 거울던전, 보스전" /></label>
@@ -733,9 +881,7 @@ function renderDeckEditor(deck) {
           </div>
         </div>
       </div>
-    </section>
-
-    ${renderDeploymentOrder(deck)}
+    </details>
 
     <section class="section-block">
       <div class="filter-bar">
@@ -757,9 +903,13 @@ function renderDeckEditor(deck) {
     <section class="panel deck-analysis-panel">
       <div class="panel-head"><h2>덱 분석</h2><span class="muted small">출전 ${analysis.activeCount}명 기준</span></div>
       <div class="panel-body analysis-grid">
-        <div class="analysis-block"><h3>핵심 키워드</h3><div class="metric-list">${analysis.keywordCounts.length ? analysis.keywordCounts.slice(0, 12).map(([name, count]) => `<span><strong>${escapeHtml(name)}</strong><b>${count}</b></span>`).join("") : '<span class="muted small">키워드 데이터 없음</span>'}</div></div>
+        <div class="analysis-block identity-profile-block"><h3>덱 정체성</h3><div class="profile-groups">
+          <div><span>소속 · 3인 이상</span><div class="metric-list">${analysis.factionTags.length ? analysis.factionTags.map(([name, count]) => `<span><strong>${escapeHtml(name)}</strong><b>${count}</b></span>`).join("") : '<span class="muted small">성립한 소속 없음</span>'}</div></div>
+          <div><span>전투 키워드 · 3인 이상</span><div class="metric-list">${analysis.archetypeTags.length ? analysis.archetypeTags.map(([name, count]) => `<span><strong>${escapeHtml(name)}</strong><b>${count}</b></span>`).join("") : '<span class="muted small">성립한 키워드 없음</span>'}</div></div>
+          <div><span>특수 운용 · 2인 이상</span><div class="metric-list">${analysis.specialTags.length ? analysis.specialTags.map(([name, count]) => `<span><strong>${escapeHtml(name)}</strong><b>${count}</b></span>`).join("") : '<span class="muted small">감지한 특수 운용 없음</span>'}</div></div>
+        </div></div>
         <div class="analysis-block"><h3>공격 스킬 매수</h3><div class="metric-list">${analysis.attackCounts.map(([name, count]) => `<span><strong>${escapeHtml(name)}</strong><b>${count}</b></span>`).join("")}</div></div>
-        <div class="analysis-block"><h3>장착 E.G.O 총 비용</h3><div class="mini-affinity-list">${AFFINITIES.map((item) => `<span style="--affinity-color:${item.color}"><b>${item.name}</b>${analysis.egoCosts[item.id] ?? 0}</span>`).join("")}</div></div>
+        <div class="analysis-block"><h3>장착 E.G.O 자원 요구량</h3><p class="analysis-caption">거던 외 콘텐츠에서 편성 전체의 자원 수급 가능성을 점검합니다.</p><div class="mini-affinity-list">${AFFINITIES.map((item) => `<span style="--affinity-color:${item.color}"><b>${item.name}</b>${analysis.egoCosts[item.id] ?? 0}</span>`).join("")}</div></div>
         <div class="analysis-block"><h3>확인 사항</h3>${analysis.warnings.length ? `<ul class="warning-list">${analysis.warnings.map((warning) => `<li>${escapeHtml(warning)}</li>`).join("")}</ul>` : '<div class="analysis-ok">덱 코드 생성에 필요한 정보가 갖춰졌습니다.</div>'}</div>
       </div>
     </section>
@@ -781,6 +931,8 @@ function renderSinnerSlot(deck, sinner, index) {
   const dimStyle = matchesSearch && matchesKeyword ? "" : "opacity:.3";
   const egoItems = (slot?.egoIds ?? []).map(egoById).filter(Boolean);
   const keywords = allTags.length ? allTags.slice(0, 3).join(" · ") : "키워드 없음";
+  const resources = AFFINITIES.filter((affinity) => Number(identity?.resources?.[affinity.id] ?? 0) > 0);
+  const owned = identity && isOwned("identity", identity.id);
 
   return `
     <article class="sinner-slot${slot?.enabled ? "" : " inactive"}" style="${dimStyle}">
@@ -794,8 +946,9 @@ function renderSinnerSlot(deck, sinner, index) {
       <button class="identity-button" data-action="choose-identity" data-sinner-id="${sinner.id}">
         ${imageMarkup(identity?.imageId, `${sinner.name} ${identity?.name ?? "미선택"}`, sinner.name.slice(0, 1), "portrait", identity?.imagePath, identity?.imagePosition)}
         <span class="identity-copy">
-          <span class="identity-name">${escapeHtml(identity?.name ?? "인격 선택")}</span>
+          <span class="identity-title-row"><span class="identity-name">${escapeHtml(identity?.name ?? "인격 선택")}</span>${owned ? `<span class="owned-mark" title="보유 인격">${icon("star")}</span>` : ""}</span>
           <span class="identity-meta">${escapeHtml(keywords)}</span>
+          <span class="identity-resources">${resources.map((affinity) => `<i style="--resource-color:${affinity.color}" title="${affinity.name} ${identity.resources[affinity.id]}">${identity.resources[affinity.id]}</i>`).join("")}</span>
         </span>
       </button>
       <div class="ego-area">
@@ -815,13 +968,53 @@ function renderSinnerSlot(deck, sinner, index) {
   `;
 }
 
+function plannedPacksForFloor(plan, floor) {
+  if (isAdaptiveFloor(plan, floor?.floor) && !floor.useObservation) {
+    return (floor.priorityPackIds ?? []).map(themePackById).filter(Boolean);
+  }
+  const pack = themePackById(floor?.targetPackId)
+    ?? catalogItems("theme").find((item) => item.name === floor?.targetPack)
+    ?? null;
+  return pack ? [pack] : [];
+}
+
+function floorPlanLabel(plan, floor) {
+  if (isAdaptiveFloor(plan, floor.floor) && !floor.useObservation) {
+    const packs = plannedPacksForFloor(plan, floor);
+    if (!packs.length) return "우선순위 미설정";
+    return `1순위 ${packs[0].name}${packs.length > 1 ? ` · +${packs.length - 1}` : ""}`;
+  }
+  const pack = plannedPacksForFloor(plan, floor)[0];
+  return pack ? `${isAdaptiveFloor(plan, floor.floor) ? "관측 · " : ""}${pack.name}` : "테마 미선택";
+}
+
+function planReadiness(plan) {
+  const floors = activePlanFloors(plan);
+  const states = floors.map((floor) => floorPlanState(plan, floor));
+  const readyFloors = states.filter((state) => state === "ready").length;
+  const partialFloors = states.filter((state) => state === "partial").length;
+  const briefPoints = Number(Boolean(plan.objective.trim())) + Number(Boolean(plan.notes.trim())) + Number(Boolean(plan.startGiftIds.length));
+  const earned = readyFloors + partialFloors * 0.5 + briefPoints;
+  return {
+    readyFloors,
+    partialFloors,
+    emptyFloors: states.filter((state) => state === "empty").length,
+    percent: Math.round((earned / (floors.length + 3)) * 100),
+  };
+}
+
+function renderPlannedPackList(packs, listName, floorIndex) {
+  if (!packs.length) return '<span class="muted small">등록한 팩이 없습니다.</span>';
+  return `<div class="adaptive-pack-list">${packs.map((pack, index) => `<div class="adaptive-pack-item"><span><b>${listName === "priority" ? `${index + 1}순위` : "회피"}</b><strong>${escapeHtml(pack.name)}</strong></span><button class="icon-button" data-action="remove-floor-pack" data-list="${listName}" data-id="${pack.id}" data-floor-index="${floorIndex}" title="목록에서 제거">${icon("close")}</button></div>`).join("")}</div>`;
+}
+
 function renderPlanEditor(deck) {
   const plan = selectedPlan();
   const deckPlans = plansForDeck(deck);
   if (!plan) {
     return `
-      <div class="page-header"><div><h1>기프트 플랜</h1><p>한 덱에 서로 다른 난이도와 운용법을 여러 개 보관할 수 있습니다.</p></div></div>
-      <div class="empty-state"><div><h2>${escapeHtml(deck.name)}의 첫 플랜을 만드세요</h2><p>플랜 이름은 자동으로 붙습니다. 시작 기프트, 층별 테마팩과 목표 기프트, 실행 순서를 덱과 함께 보관합니다.</p><div class="button-row empty-actions"><button class="btn btn-primary" data-action="create-plan">${icon("plus")}새 플랜</button><button class="btn" data-action="import-plan-code">${icon("upload")}플랜 코드 불러오기</button></div></div></div>
+      <div class="page-header workspace-page-header"><div><div class="page-eyebrow">MIRROR DUNGEON</div><h1>런 플래너</h1><p>덱에 맞는 시작 기프트부터 층별 실행 순서까지 한 번에 설계합니다.</p></div></div>
+      <div class="empty-state plan-empty-state"><div><span class="empty-state-icon">${icon("route")}</span><h2>${escapeHtml(deck.name)}의 첫 런 플랜</h2><p>진행 모드, 시작 기프트, 관찰과 스킬 교체, 층별 테마팩, 실행 체크리스트가 덱에 연결됩니다.</p><div class="button-row empty-actions"><button class="btn btn-primary" data-action="create-plan">${icon("plus")}새 플랜</button><button class="btn" data-action="import-plan-code">${icon("upload")}플랜 코드 불러오기</button></div></div></div>
     `;
   }
 
@@ -833,20 +1026,46 @@ function renderPlanEditor(deck) {
   const selectedPack = themePackById(floor.targetPackId)
     ?? catalogItems("theme").find((pack) => pack.name === floor.targetPack)
     ?? null;
-  const selectedPackGiftIds = themeGiftCandidateIds(selectedPack);
+  const adaptive = isAdaptiveFloor(plan, floor.floor);
+  const plannedPacks = plannedPacksForFloor(plan, floor);
+  const priorityPacks = (floor.priorityPackIds ?? []).map(themePackById).filter(Boolean);
+  const avoidPacks = (floor.avoidPackIds ?? []).map(themePackById).filter(Boolean);
+  const selectedPackGiftIds = uniqueStrings(plannedPacks.flatMap(themeGiftCandidateIds));
   const selectedPackGiftSet = new Set(selectedPackGiftIds);
   const exclusiveGiftIds = selectedPack?.exclusiveGiftIds?.length ? selectedPack.exclusiveGiftIds : selectedPack?.giftIds ?? [];
-  const incompatibleTargetGiftIds = selectedPack
+  const incompatibleTargetGiftIds = plannedPacks.length
     ? floor.targetGiftIds.filter((id) => !selectedPackGiftSet.has(id))
     : [];
   const remainingPackGiftCount = selectedPackGiftIds.filter((id) => !floor.targetGiftIds.includes(id)).length;
   const deploymentAnalysis = deckAnalysis(deck);
-  const recommendations = recommendedGifts(deck, plan, selectedPack ? selectedPackGiftSet : null);
+  const recommendations = plannedPacks.length ? recommendedGifts(deck, plan, selectedPackGiftSet) : [];
+  const readiness = planReadiness(plan);
+  const trackedGiftIds = uniqueStrings([...(plan.startGiftIds ?? []), ...floors.flatMap((item) => item.targetGiftIds ?? [])]);
+  const previewPack = plannedPacks[0] ?? null;
+  const topDeckKeywords = deploymentAnalysis.primaryTags.slice(0, 6).map(([name]) => name);
   return `
-    <div class="page-header">
-      <div><h1>기프트 플랜</h1><p><strong>${escapeHtml(deck.name)}</strong>에 플랜 ${deckPlans.length}개가 저장되어 있습니다.</p></div>
+    <div class="page-header workspace-page-header">
+      <div><div class="page-eyebrow">MIRROR DUNGEON / ${escapeHtml(runModeById(runModeForPlan(plan)).label)}</div><h1>런 플래너</h1><p><strong>${escapeHtml(deck.name)}</strong>의 준비와 실행을 한 흐름으로 관리합니다.</p></div>
       <div class="page-actions"><button class="btn btn-teal" data-action="open-runner">${icon("play")}실행 모드</button></div>
     </div>
+
+    <section class="workspace-overview plan-workspace-overview">
+      <div class="workspace-overview-copy">
+        <span class="workspace-kicker">현재 런 플랜</span>
+        <h2>${escapeHtml(plan.name)}</h2>
+        <p>${escapeHtml(plan.objective || plan.notes || "이번 런의 목표와 판단 기준을 먼저 적어 두세요.")}</p>
+        <div class="workspace-metrics">
+          <span><strong>${readiness.readyFloors}/${floors.length}</strong> 층 계획 완료</span>
+          <span><strong>${readiness.partialFloors}</strong> 보완 필요</span>
+          <span><strong>${trackedGiftIds.length}</strong> 목표 기프트</span>
+          <span><strong>${readiness.percent}%</strong> 계획 준비도</span>
+        </div>
+      </div>
+      <div class="plan-overview-visual">
+        ${previewPack ? imageMarkup(previewPack.imageId, previewPack.name, previewPack.name.slice(0, 1), "plan-pack-art", previewPack.imagePath) : renderDeckPortraitRail(deck, "plan-deck-portraits")}
+        <div><span>${previewPack ? `${floor.floor}층 ${adaptive && !floor.useObservation ? "1순위" : "목표 테마"}` : "현재 편집 층"}</span><strong>${escapeHtml(previewPack?.name ?? `${floor.floor}층 계획 미설정`)}</strong></div>
+      </div>
+    </section>
 
     <section class="plan-switcher" aria-label="플랜 선택 및 관리">
       <label class="field"><span>현재 플랜</span><select data-plan-select>${deckPlans.map((item) => `<option value="${item.id}" ${item.id === plan.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select></label>
@@ -858,69 +1077,89 @@ function renderPlanEditor(deck) {
       </div>
     </section>
 
-    <section class="panel">
-      <div class="panel-head"><h2>플랜 정보</h2></div>
+    <nav class="plan-workflow" aria-label="플랜 작성 단계">
+      <button class="${plan.objective && plan.notes ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-brief"><span>01</span>${icon("target")}목표</button>
+      <button class="${plan.startGiftIds.length ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-start"><span>02</span>${icon("star")}시작</button>
+      <button class="${plan.observationNotes || plan.skillReplacement ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-observation"><span>03</span>${icon("eye")}관찰 · 교체</button>
+      <button class="${readiness.readyFloors === floors.length ? "complete" : readiness.readyFloors || readiness.partialFloors ? "partial" : ""}" data-action="scroll-plan-section" data-target="plan-floors"><span>04</span>${icon("route")}층별 계획</button>
+      <button class="${plan.steps.length || plan.closingNotes ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-actions"><span>05</span>${icon("flag")}실행</button>
+    </nav>
+
+    <section class="panel plan-section" id="plan-brief">
+      <div class="panel-head"><div class="section-heading"><span>01</span><div><h2>런 브리프</h2><small>이 플랜이 무엇을 성공으로 보는지 정합니다.</small></div></div></div>
       <div class="panel-body form-grid">
         <label class="field field-4"><span>진행 모드</span><select data-plan-field="runMode">${RUN_MODES.map((mode) => `<option value="${mode.id}" ${runModeForPlan(plan) === mode.id ? "selected" : ""}>${escapeHtml(mode.label)}</option>`).join("")}</select></label>
         <div class="field field-8"><span>플랜 코드</span><div class="compact-code-row"><input data-plan-code readonly value="${escapeHtml(encodePlanCode(plan))}" aria-label="현재 플랜 코드" /><button class="icon-button" data-action="copy-plan-code" title="플랜 코드 복사">${icon("copy")}</button><button class="icon-button" data-action="import-plan-code" title="플랜 코드 불러오기">${icon("upload")}</button></div></div>
-        <label class="field field-12"><span>전체 메모</span><textarea data-plan-field="notes" placeholder="이 플랜의 핵심 원칙과 주의점">${escapeHtml(plan.notes)}</textarea></label>
+        <label class="field field-6"><span>런 목표</span><textarea data-plan-field="objective" placeholder="예: 침잠 기프트 완성 후 5층 보스 안정 클리어">${escapeHtml(plan.objective)}</textarea></label>
+        <label class="field field-6"><span>핵심 원칙</span><textarea data-plan-field="notes" placeholder="상점 우선순위, 리롤 기준, 포기할 조건">${escapeHtml(plan.notes)}</textarea></label>
+        <div class="field field-12"><span>연결 덱의 성립 태그</span><div class="plan-keyword-row">${topDeckKeywords.length ? topDeckKeywords.map((keyword, index) => `<span class="plan-keyword${index === 0 ? " primary" : ""}">${escapeHtml(keyword)}</span>`).join("") : '<span class="muted small">3인 이상 소속·전투 태그가 아직 없습니다.</span>'}</div></div>
       </div>
     </section>
 
-    <section class="panel">
-      <div class="panel-head"><h2>시작 기프트</h2><button class="btn" data-action="choose-gift" data-scope="start">${icon("plus")}추가</button></div>
-      <div class="panel-body">${renderGiftChips(plan.startGiftIds, "start")}</div>
-    </section>
-
-    <section class="panel recommendation-panel">
-      <div class="panel-head"><h2>현재 덱과 맞는 기프트</h2><span class="muted small">출전 ${deploymentAnalysis.activeCount}명 기준 · 비출전 인격 제외</span></div>
-      <div class="panel-body recommendation-list">
-        ${recommendations.length ? recommendations.map(({ gift, matches }) => `
-          <article class="recommendation-item">
-            ${imageMarkup(gift.imageId, gift.name, gift.name.slice(0, 1), "recommendation-image", gift.imagePath)}
-            <button class="recommendation-copy" data-action="view-gift" data-id="${gift.id}"><strong>${escapeHtml(gift.name)}</strong><span>${escapeHtml([gift.tier !== "-" ? `${gift.tier}등급` : "", ...matches].filter(Boolean).join(" · "))}</span></button>
-            <button class="icon-button" data-action="add-recommended-gift" data-id="${gift.id}" data-floor-index="${ui.floor}" title="${selectedPack ? "현재 층 목표에 추가" : "테마팩을 먼저 선택하세요"}" ${selectedPack ? "" : "disabled"}>${icon("plus")}</button>
-          </article>`).join("") : '<span class="muted small">현재 편성에서 공통 키워드를 찾지 못했습니다.</span>'}
-      </div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head floor-panel-head">
-        <h2>층별 계획</h2>
-        <div class="segmented floor-tabs">${floors.map((item, index) => `<button class="${ui.floor === index ? "active" : ""}" data-action="select-floor" data-index="${index}">${item.floor}층</button>`).join("")}</div>
-      </div>
-      <div class="panel-body floor-editor">
-        <div class="form-grid">
-          <div class="field field-12"><span>목표 테마팩 · 이 층에서 등장 가능한 ${availablePacks.length}개</span><button class="theme-picker-button" data-action="choose-theme" data-floor-index="${ui.floor}">${selectedPack ? renderThemePackCard(selectedPack, "picker") : `<span class="theme-picker-empty">${icon("plus")}<strong>테마팩 선택</strong><small>이미지와 등장 조건을 함께 확인합니다.</small></span>`}</button>${selectedPack ? `<button class="btn btn-quiet theme-clear" data-action="clear-theme" data-floor-index="${ui.floor}">${icon("close")}선택 해제</button>` : ""}</div>
-          <label class="field field-12"><span>층 메모</span><textarea data-floor-field="notes" placeholder="상점, 강화, 합성 계획 등">${escapeHtml(floor.notes)}</textarea></label>
+    <div class="plan-two-column" id="plan-start">
+      <section class="panel plan-section">
+        <div class="panel-head"><div class="section-heading"><span>02</span><div><h2>시작 기프트</h2><small>런의 방향을 여는 확정 선택</small></div></div><button class="btn" data-action="choose-gift" data-scope="start">${icon("plus")}추가</button></div>
+        <div class="panel-body plan-gift-stage">${renderGiftChips(plan.startGiftIds, "start")}<p class="field-help">도감 기록용 목록입니다. 실제 게임의 시작 선택 가능 여부와 해금 조건은 런 시작 전에 확인하세요.</p></div>
+      </section>
+      <section class="panel plan-section recommendation-panel">
+        <div class="panel-head"><div><h2>태그 일치 기프트</h2><span class="muted small">성립한 전투 태그만 사용 · 출전 ${deploymentAnalysis.activeCount}명</span></div><span class="recommendation-count">${recommendations.length}</span></div>
+        <div class="panel-body recommendation-list">
+          ${!plannedPacks.length ? '<div class="recommendation-empty"><strong>현재 층의 팩 후보를 먼저 정하세요.</strong><span>확정 팩 또는 6~10층 우선순위 팩 안에서만 기프트를 대조합니다.</span></div>' : recommendations.length ? recommendations.slice(0, 8).map(({ gift, matches }) => `
+            <article class="recommendation-item">
+              ${imageMarkup(gift.imageId, gift.name, gift.name.slice(0, 1), "recommendation-image", gift.imagePath)}
+              <button class="recommendation-copy" data-action="view-gift" data-id="${gift.id}"><strong>${escapeHtml(gift.name)}</strong><span>${escapeHtml([gift.tier !== "-" ? `${gift.tier}등급` : "", ...matches].filter(Boolean).join(" · "))}</span></button>
+              <button class="icon-button" data-action="add-recommended-gift" data-id="${gift.id}" data-floor-index="${ui.floor}" title="현재 층 목표에 추가">${icon("plus")}</button>
+            </article>`).join("") : '<span class="muted small">성립한 덱 태그와 일치하는 기프트가 없습니다.</span>'}
         </div>
-        ${selectedPack ? `
-          <div class="theme-pack-summary">
-            ${renderThemePackCard(selectedPack, "summary")}
-            <p>${escapeHtml(selectedPack.bosses?.length ? `보스: ${selectedPack.bosses.join(" · ")}` : "보스 정보 없음")}</p>
-            <div class="pack-exclusive-block"><h3>팩 전용 기프트 ${exclusiveGiftIds.length}개</h3><div class="gift-targets">${exclusiveGiftIds.length ? renderGiftChips(exclusiveGiftIds, "pack") : '<span class="muted small">별도의 전용 기프트가 없습니다.</span>'}</div></div>
-            ${exclusiveGiftIds.length ? `<button class="btn" data-action="add-pack-gifts" data-pack-id="${selectedPack.id}" data-floor-index="${ui.floor}">${icon("plus")}전용 기프트를 목표에 추가</button>` : ""}
-            <details class="pack-gift-pool" open><summary>등장 가능 기프트 ${selectedPackGiftIds.length}개</summary><div class="pack-gift-pool-content">${selectedPackGiftIds.length ? renderGiftChips(selectedPackGiftIds, "pack") : '<span class="muted small">등장 기프트 데이터가 없습니다.</span>'}</div></details>
-          </div>` : ""}
-        <div>
-          <div class="field-label" style="margin-bottom:6px;">목표 기프트</div>
-          <div class="gift-targets">
-            ${renderGiftChips(floor.targetGiftIds, "floor", ui.floor)}
-            ${incompatibleTargetGiftIds.length ? `<div class="pack-gift-warning"><strong>현재 테마팩에서 확인되지 않는 목표 ${incompatibleTargetGiftIds.length}개</strong><span>${escapeHtml(incompatibleTargetGiftIds.map((id) => giftById(id)?.name ?? id).join(" · "))}</span></div>` : ""}
-            <button class="btn" style="margin-top:9px;" data-action="choose-gift" data-scope="floor" data-floor-index="${ui.floor}" ${selectedPack && remainingPackGiftCount ? "" : "disabled"}>${icon("plus")}${!selectedPack ? "테마팩을 먼저 선택" : remainingPackGiftCount ? "등장 기프트에서 목표 추가" : "후보 모두 추가됨"}</button>
-            <div class="muted small" style="margin-top:6px;">선택한 테마팩에서 등장 가능한 기프트만 표시됩니다.</div>
+      </section>
+    </div>
+
+    <section class="panel plan-section" id="plan-observation">
+      <div class="panel-head"><div class="section-heading"><span>03</span><div><h2>관찰과 스킬 교체</h2><small>런 도중 잊기 쉬운 판단 기준을 따로 둡니다.</small></div></div></div>
+      <div class="panel-body plan-observation-grid">
+        <label class="planning-note planning-note-observe"><span>${icon("eye")}기프트 관찰 · 상점 기준</span><textarea data-plan-field="observationNotes" placeholder="예: 2층까지 핵심 기프트가 없으면 리롤, 합성 재료는 잠금">${escapeHtml(plan.observationNotes)}</textarea></label>
+        <label class="planning-note planning-note-skill"><span>${icon("swap")}스킬 교체 계획</span><textarea data-plan-field="skillReplacement" placeholder="예: 1스킬 2개를 2스킬로 교체, 3스킬 우선 강화">${escapeHtml(plan.skillReplacement)}</textarea></label>
+      </div>
+    </section>
+
+    <section class="panel plan-section floor-planning-panel" id="plan-floors">
+      <div class="panel-head">
+        <div class="section-heading"><span>04</span><div><h2>층별 테마 계획</h2><small>완료 ${readiness.readyFloors} · 보완 ${readiness.partialFloors} · 미작성 ${readiness.emptyFloors}</small></div></div>
+      </div>
+      <div class="floor-workspace">
+        <nav class="floor-rail" aria-label="층 선택">${floors.map((item, index) => {
+          const status = floorPlanState(plan, item);
+          return `<button class="${ui.floor === index ? "active " : ""}${status}" data-action="select-floor" data-index="${index}"><span>${String(item.floor).padStart(2, "0")}</span><div><strong>${item.floor}층${isAdaptiveFloor(plan, item.floor) ? " · 변동" : ""}</strong><small>${escapeHtml(floorPlanLabel(plan, item))}</small></div><em>${status === "ready" ? "✓" : item.targetGiftIds.length || "·"}</em></button>`;
+        }).join("")}</nav>
+        <div class="floor-editor-v2">
+          <div class="floor-editor-heading"><div><span>${floor.floor}F · 후보 ${availablePacks.length}개 · ${adaptive ? "동일 확률 변동 구간" : "층별 확정 구간"}</span><h3>${escapeHtml(adaptive && !floor.useObservation ? "팩 우선순위와 회피 기준" : selectedPack?.name ?? "테마팩을 선택하세요")}</h3></div>${selectedPack && (!adaptive || floor.useObservation) ? `<button class="btn btn-quiet theme-clear" data-action="clear-theme" data-floor-index="${ui.floor}">${icon("close")}선택 해제</button>` : ""}</div>
+          ${adaptive ? `<label class="adaptive-observation-toggle"><input type="checkbox" data-floor-field="useObservation" ${floor.useObservation ? "checked" : ""} /><span><strong>관측을 사용해 특정 팩을 노림</strong><small>${floor.useObservation ? "목표 팩 하나를 지정합니다." : "등장 팩의 1~3순위와 회피 팩을 기록합니다."}</small></span></label>` : ""}
+          <div class="floor-editor-grid">
+            <div class="floor-theme-column">
+              ${adaptive && !floor.useObservation ? `
+                <div class="adaptive-rule-box"><div class="adaptive-rule-head"><div><strong>우선순위 팩</strong><span>등장했을 때 선택할 순서</span></div><button class="btn" data-action="choose-theme" data-theme-scope="priority" data-floor-index="${ui.floor}" ${priorityPacks.length >= 3 ? "disabled" : ""}>${icon("plus")}추가</button></div>${renderPlannedPackList(priorityPacks, "priority", ui.floor)}</div>
+                <div class="adaptive-rule-box avoid"><div class="adaptive-rule-head"><div><strong>회피 팩</strong><span>특별한 이유가 없으면 선택하지 않음</span></div><button class="btn" data-action="choose-theme" data-theme-scope="avoid" data-floor-index="${ui.floor}" ${avoidPacks.length >= 3 ? "disabled" : ""}>${icon("plus")}추가</button></div>${renderPlannedPackList(avoidPacks, "avoid", ui.floor)}</div>
+              ` : `<button class="theme-picker-button" data-action="choose-theme" data-theme-scope="exact" data-floor-index="${ui.floor}">${selectedPack ? renderThemePackCard(selectedPack, "picker") : `<span class="theme-picker-empty">${icon("plus")}<strong>테마팩 선택</strong><small>이미지, 등장 조건, 전용 기프트를 함께 확인합니다.</small></span>`}</button>`}
+              <label class="field"><span>층 메모</span><textarea data-floor-field="notes" placeholder="상점, 강화, 합성, 보스 대응">${escapeHtml(floor.notes)}</textarea></label>
+            </div>
+            <div class="floor-target-column">
+              <div class="floor-target-heading"><div><span>목표 기프트</span><strong>${floor.targetGiftIds.length}</strong></div><button class="btn" data-action="choose-gift" data-scope="floor" data-floor-index="${ui.floor}" ${plannedPacks.length && remainingPackGiftCount ? "" : "disabled"}>${icon("plus")}추가</button></div>
+              <div class="gift-targets">${renderGiftChips(floor.targetGiftIds, "floor", ui.floor)}${incompatibleTargetGiftIds.length ? `<div class="pack-gift-warning"><strong>현재 팩에서 확인되지 않음 ${incompatibleTargetGiftIds.length}개</strong><span>${escapeHtml(incompatibleTargetGiftIds.map((id) => giftById(id)?.name ?? id).join(" · "))}</span></div>` : ""}</div>
+              ${plannedPacks.length ? `<div class="pack-quick-facts"><span>계획 팩 <strong>${plannedPacks.length}</strong></span><span>회피 팩 <strong>${avoidPacks.length}</strong></span><span>통합 등장 후보 <strong>${selectedPackGiftIds.length}</strong></span></div>${plannedPacks.length === 1 && plannedPacks[0].id === selectedPack?.id && exclusiveGiftIds.length ? `<button class="btn pack-add-button" data-action="add-pack-gifts" data-pack-id="${selectedPack.id}" data-floor-index="${ui.floor}">${icon("plus")}전용 기프트 모두 목표로</button>` : ""}<details class="pack-gift-pool"><summary>후보 팩 통합 기프트 ${selectedPackGiftIds.length}개 보기</summary><div class="pack-gift-pool-content">${selectedPackGiftIds.length ? renderGiftChips(selectedPackGiftIds, "pack") : '<span class="muted small">등장 기프트 데이터가 없습니다.</span>'}</div></details>` : `<div class="floor-target-empty">${adaptive ? "우선순위 팩을 하나 이상 추가하거나 관측 목표 팩을 지정하세요." : "테마팩을 선택하면 해당 팩에서 나오는 기프트만 목표로 고를 수 있습니다."}</div>`}
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="panel">
-      <div class="panel-head"><h2>획득 및 행동 순서</h2><span class="muted small">실행 모드에서 체크할 목록</span></div>
-      <div class="panel-body">
-        <div class="step-list">
-          ${plan.steps.length ? plan.steps.map((step, index) => renderPlanStep(plan, step, index)).join("") : '<div class="muted small">아직 등록한 순서가 없습니다.</div>'}
+    <section class="panel plan-section" id="plan-actions">
+      <div class="panel-head"><div class="section-heading"><span>05</span><div><h2>실행 체크리스트</h2><small>실행 모드에서 순서대로 확인합니다.</small></div></div><button class="btn btn-teal" data-action="open-runner">${icon("play")}실행 시작</button></div>
+      <div class="panel-body action-planning-grid">
+        <div>
+          <div class="step-list">${plan.steps.length ? plan.steps.map((step, index) => renderPlanStep(plan, step, index)).join("") : '<div class="action-empty">아직 실행 순서가 없습니다.</div>'}</div>
+          <div class="add-step-row"><input id="new-step-text" placeholder="예: 2층 상점에서 핵심 기프트 강화" /><button class="btn btn-primary" data-action="add-step">${icon("plus")}추가</button></div>
         </div>
-        <div class="add-step-row"><input id="new-step-text" placeholder="예: 2층 상점에서 충전 기프트 강화" /><button class="btn btn-primary" data-action="add-step">${icon("plus")}순서 추가</button></div>
+        <label class="planning-note planning-note-close"><span>${icon("flag")}마무리 판단</span><textarea data-plan-field="closingNotes" placeholder="최종 보스 전 강화 우선순위, 기프트 교체, 자원 보존 기준">${escapeHtml(plan.closingNotes)}</textarea></label>
       </div>
     </section>
   `;
@@ -956,7 +1195,8 @@ function renderThemePackCard(pack, variant = "choice") {
 }
 
 function recommendedGifts(deck, plan, candidateIds = null) {
-  const keywordCounts = new Map(deckAnalysis(deck).keywordCounts);
+  const analysis = deckAnalysis(deck);
+  const keywordCounts = new Map([...analysis.archetypeTags, ...analysis.specialTags]);
   const floors = activePlanFloors(plan);
   const selected = new Set([
     ...(plan.startGiftIds ?? []),
@@ -993,48 +1233,91 @@ function renderPlanStep(plan, step, index) {
   `;
 }
 
+function catalogCategoryKey(type) {
+  return type === "identity" ? "grade" : type === "ego" ? "rank" : type === "gift" ? "tier" : "availability";
+}
+
+function catalogCategoryOptions(type, items) {
+  if (type === "theme") return [];
+  const key = catalogCategoryKey(type);
+  const preferred = type === "identity" ? IDENTITY_GRADES : type === "ego" ? EGO_RANKS : GIFT_TIERS;
+  const values = uniqueStrings(items.map((item) => String(item[key] ?? "")).filter(Boolean));
+  return [...preferred.filter((value) => values.includes(value)), ...values.filter((value) => !preferred.includes(value)).sort((a, b) => a.localeCompare(b, "ko"))];
+}
+
+function latestCatalogEntry(type) {
+  return catalogItems(type)
+    .filter((item) => item.releaseDate)
+    .sort((a, b) => String(b.releaseDate).localeCompare(String(a.releaseDate)))[0] ?? null;
+}
+
+function renderCatalogSpotlight(type, item, label) {
+  if (!item) return "";
+  return `<button class="catalog-spotlight catalog-spotlight-${type}" data-action="view-${type}" data-id="${item.id}">
+    ${imageMarkup(item.imageId, item.name, item.name.slice(0, 1), "catalog-spotlight-image", item.imagePath, item.imagePosition)}
+    <span><small>${escapeHtml(label)} · ${escapeHtml(item.releaseDate ?? "")}</small><strong>${escapeHtml(item.fullName ?? item.name)}</strong><em>${escapeHtml([item.grade ?? item.rank, ...(item.keywords ?? []).slice(0, 2)].filter(Boolean).join(" · "))}</em></span>
+  </button>`;
+}
+
+function filteredCatalogItems(type = ui.catalogType) {
+  const categoryKey = catalogCategoryKey(type);
+  return catalogItems(type).filter((item) => {
+    const query = ui.catalogSearch.trim().toLowerCase();
+    const sinner = sinnerById(item.sinnerId)?.name ?? "";
+    const queryMatch = [item.name, item.fullName, item.gameId, item.grade, item.rank, item.tier, sinner, item.affinity, item.archetype, item.info, item.length, ...(item.bosses ?? []), ...(item.normalFloors ?? []), ...(item.hardFloors ?? []), ...(item.extremeFloors ?? []), ...(item.keywords ?? []), ...(item.effectTags ?? []), ...(item.affiliation ?? [])]
+      .filter(Boolean).join(" ").toLowerCase().includes(query);
+    const sinnerMatch = !ui.catalogSinner || item.sinnerId === ui.catalogSinner;
+    const categoryMatch = !ui.catalogCategory || String(item[categoryKey] ?? "") === ui.catalogCategory;
+    const ownedMatch = !ui.catalogOwnedOnly || isOwned(type, item.id);
+    return queryMatch && sinnerMatch && categoryMatch && ownedMatch;
+  });
+}
+
 function renderCatalogManager() {
   const typeLabels = { identity: "인격", ego: "E.G.O", gift: "기프트", theme: "테마팩" };
   const allItems = catalogItems(ui.catalogType);
-  const items = allItems.filter((item) => {
-    const query = ui.catalogSearch.trim().toLowerCase();
-    const sinner = sinnerById(item.sinnerId)?.name ?? "";
-    return [item.name, item.fullName, item.gameId, item.grade, item.rank, item.tier, sinner, item.affinity, item.archetype, item.info, item.length, ...(item.bosses ?? []), ...(item.normalFloors ?? []), ...(item.hardFloors ?? []), ...(item.extremeFloors ?? []), ...(item.keywords ?? []), ...(item.effectTags ?? []), ...(item.affiliation ?? [])]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase()
-      .includes(query);
-  });
+  const categoryKey = catalogCategoryKey(ui.catalogType);
+  const categoryOptions = catalogCategoryOptions(ui.catalogType, allItems);
+  const items = filteredCatalogItems();
   const visibleItems = items.slice(0, ui.catalogLimit);
   const generatedAt = BUILT_IN_CATALOG.meta?.generatedAt
     ? new Date(BUILT_IN_CATALOG.meta.generatedAt).toLocaleString("ko-KR")
     : "도감 파일 없음";
 
   return `
-    <div class="page-header">
-      <div><h1>데이터 관리</h1><p>기본 도감을 검색하고, 보유 목록과 직접 만든 데이터를 관리합니다.</p></div>
+    <div class="page-header workspace-page-header">
+      <div><div class="page-eyebrow">LOCAL DATABASE</div><h1>도감 · 보유</h1><p>이미지와 전투 정보를 훑고, 실제 보유 목록을 편성과 연결합니다.</p></div>
       <div class="page-actions">${CAN_UPDATE_CATALOG
         ? `<button class="btn btn-teal" data-action="update-catalog" ${ui.updatingCatalog ? "disabled" : ""}>${icon("refresh")}${ui.updatingCatalog ? "갱신 중" : "최신 데이터 받기"}</button>`
         : '<span class="muted small">공개판은 사이트 업데이트 시 최신 도감이 반영됩니다.</span>'}</div>
     </div>
+    <section class="catalog-latest-strip" aria-label="도감 최신 공개 항목">
+      ${renderCatalogSpotlight("identity", latestCatalogEntry("identity"), "최신 공개 인격")}
+      ${renderCatalogSpotlight("ego", latestCatalogEntry("ego"), "최신 공개 E.G.O")}
+    </section>
     <div class="catalog-status"><span>마지막 갱신 ${escapeHtml(generatedAt)}</span><span>인격 ${BUILT_IN_CATALOG.identities.length}</span><span>E.G.O ${BUILT_IN_CATALOG.egos.length}</span><span>현행 기프트 ${BUILT_IN_CATALOG.gifts.length}</span><span>테마팩 ${BUILT_IN_CATALOG.themePacks.length}</span></div>
-    <div class="segmented" style="margin-bottom:16px;">
-      ${Object.entries(typeLabels).map(([type, label]) => `<button class="${ui.catalogType === type ? "active" : ""}" data-action="catalog-type" data-type="${type}">${label}</button>`).join("")}
+    <div class="segmented catalog-type-tabs">
+      ${Object.entries(typeLabels).map(([type, label]) => `<button class="${ui.catalogType === type ? "active" : ""}" data-action="catalog-type" data-type="${type}"><span>${label}</span><b>${catalogItems(type).length}</b></button>`).join("")}
     </div>
-    <div class="catalog-layout">
-      <section class="panel">
-        <div class="panel-head"><h2>${typeLabels[ui.catalogType]} 추가</h2></div>
-        <div class="panel-body">${renderCatalogForm(ui.catalogType)}</div>
-      </section>
-      <section class="panel">
-        <div class="panel-head"><h2>등록된 ${typeLabels[ui.catalogType]} ${items.length}</h2><span class="muted small">전체 ${allItems.length}</span></div>
-        <div class="panel-body">
-          <input data-live="catalog-search" value="${escapeHtml(ui.catalogSearch)}" placeholder="이름, 조건, 수감자, 키워드 검색" style="margin-bottom:12px;" />
-          <div class="catalog-list">${visibleItems.length ? visibleItems.map((item) => renderCatalogRow(ui.catalogType, item)).join("") : '<div class="muted small">검색 결과가 없습니다.</div>'}</div>
-          ${visibleItems.length < items.length ? `<button class="btn load-more" data-action="catalog-more">더 보기 (${items.length - visibleItems.length}개 남음)</button>` : ""}
-        </div>
-      </section>
-    </div>
+    <section class="catalog-toolbar" aria-label="도감 필터">
+      <label class="catalog-search-field">${icon("filter")}<input data-live="catalog-search" value="${escapeHtml(ui.catalogSearch)}" placeholder="이름, 소속, 효과, 키워드 검색" aria-label="도감 검색" /></label>
+      ${ui.catalogType === "identity" || ui.catalogType === "ego" ? `<select data-catalog-filter="sinner" aria-label="수감자 필터"><option value="">모든 수감자</option>${SINNERS.map((sinner) => `<option value="${sinner.id}" ${ui.catalogSinner === sinner.id ? "selected" : ""}>${sinner.name}</option>`).join("")}</select>` : ""}
+      ${categoryOptions.length ? `<select data-catalog-filter="category" aria-label="등급 필터"><option value="">모든 등급</option>${categoryOptions.map((value) => `<option value="${escapeHtml(value)}" ${ui.catalogCategory === value ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}</select>` : ""}
+      ${ui.catalogType === "identity" || ui.catalogType === "ego" ? `<button class="filter-toggle${ui.catalogOwnedOnly ? " active" : ""}" data-action="catalog-owned-only">${icon("star")}보유만</button>` : ""}
+      <button class="icon-button catalog-reset" data-action="catalog-reset-filters" title="필터 초기화">${icon("refresh")}</button>
+    </section>
+    ${ui.catalogType === "identity" || ui.catalogType === "ego" ? `<div class="catalog-ownership-bar"><span>현재 검색 결과 ${items.length}개</span><button class="btn" data-action="catalog-mark-results" data-status="owned">결과 전체 보유</button><button class="btn btn-quiet" data-action="catalog-mark-results" data-status="unowned">결과 전체 미보유</button></div>` : ""}
+    <section class="panel catalog-results-panel">
+      <div class="panel-head"><div><h2>${typeLabels[ui.catalogType]} ${items.length}</h2><span class="muted small">전체 ${allItems.length}개 중 표시</span></div><span class="catalog-view-note">이미지를 눌러 상세 정보 보기</span></div>
+      <div class="panel-body">
+        <div class="catalog-card-grid">${visibleItems.length ? visibleItems.map((item) => renderCatalogRow(ui.catalogType, item)).join("") : '<div class="catalog-empty"><strong>조건에 맞는 데이터가 없습니다.</strong><span>검색어나 필터를 바꿔 보세요.</span></div>'}</div>
+        ${visibleItems.length < items.length ? `<button class="btn load-more" data-action="catalog-more">더 보기 (${items.length - visibleItems.length}개 남음)</button>` : ""}
+      </div>
+    </section>
+    <details class="panel catalog-add-panel">
+      <summary><span>${icon("plus")}개인 데이터 도구 · ${typeLabels[ui.catalogType]} 추가</span><small>기본 도감에 없는 항목을 직접 분석할 때만 사용합니다.</small></summary>
+      <div class="panel-body">${renderCatalogForm(ui.catalogType)}</div>
+    </details>
   `;
 }
 
@@ -1049,6 +1332,11 @@ function isOwned(type, id) {
   if (type === "identity") return state.owned.identityIds.includes(id);
   if (type === "ego") return state.owned.egoIds.includes(id);
   return false;
+}
+
+function isOwnershipKnown(type, id) {
+  const key = type === "identity" ? "identityKnownIds" : type === "ego" ? "egoKnownIds" : "";
+  return key ? state.owned[key].includes(id) : false;
 }
 
 function renderCatalogForm(type) {
@@ -1118,15 +1406,95 @@ function renderCatalogRow(type, item) {
   const meta = type === "theme"
     ? [themeConditions(item), item.bosses?.length ? `보스 ${item.bosses.join(", ")}` : ""].filter(Boolean).join(" · ")
     : [sinner, rank, ...(item.keywords ?? []), ...(item.effectTags ?? [])].filter(Boolean).join(" · ");
+  const detailLabel = type === "theme" ? themeConditions(item) : [sinner, rank].filter(Boolean).join(" · ");
+  const ownership = isOwned(type, item.id) ? "owned" : isOwnershipKnown(type, item.id) ? "unowned" : "unknown";
   return `
-    <div class="catalog-row">
-      ${imageMarkup(item.imageId, item.name, item.name.slice(0, 1), "catalog-image", item.imagePath, item.imagePosition)}
-      <div class="catalog-copy"><div class="catalog-title">${escapeHtml(item.name)}</div><div class="catalog-meta">${escapeHtml(meta || "추가 정보 없음")}</div></div>
-      <div class="catalog-actions">
-        ${type === "identity" || type === "ego" ? `<button class="icon-button owned-button${isOwned(type, item.id) ? " active" : ""}" data-action="toggle-owned" data-type="${type}" data-id="${item.id}" title="보유 여부">${icon("star")}</button>` : ""}
-        <button class="icon-button" data-action="view-${type}" data-id="${item.id}" title="상세 정보">${icon("info")}</button>
+    <article class="catalog-card catalog-card-${type}${ownership === "owned" ? " owned" : ""}">
+      <button class="catalog-card-view" data-action="view-${type}" data-id="${item.id}" title="${escapeHtml(item.name)} 상세 정보">
+        ${imageMarkup(item.imageId, item.name, item.name.slice(0, 1), "catalog-card-image", item.imagePath, item.imagePosition)}
+        <span class="catalog-card-overlay"><small>${escapeHtml(detailLabel || "상세 정보")}</small><strong>${escapeHtml(item.name)}</strong></span>
+      </button>
+      <div class="catalog-card-body"><p>${escapeHtml(meta || "추가 정보 없음")}</p><div class="catalog-card-actions">
+        ${type === "identity" || type === "ego" ? `<button class="owned-toggle ${ownership === "owned" ? "active owned" : ownership}" data-action="toggle-owned" data-type="${type}" data-id="${item.id}" title="보유 상태 변경">${icon("star")}<span>${ownership === "owned" ? "보유 중" : ownership === "unowned" ? "미보유" : "미설정"}</span></button>` : `<span class="catalog-card-id">${item.gameId ? `ID ${escapeHtml(item.gameId)}` : "LOCAL"}</span>`}
         <button class="icon-button danger" data-action="delete-catalog" data-type="${type}" data-id="${item.id}" title="데이터 삭제" ${item.builtIn ? "disabled" : ""}>${icon("trash")}</button>
-      </div>
+      </div></div>
+    </article>
+  `;
+}
+
+function modalCategory(item) {
+  return String(item.grade ?? item.rank ?? item.tier ?? "");
+}
+
+function modalAffinityMatch(item, affinity) {
+  if (!affinity) return true;
+  if (item.affinity === affinity) return true;
+  if ((item.costs ?? []).some((cost) => cost.affinity === affinity)) return true;
+  return (item.skills ?? []).some((skill) => skill.affinity === affinity);
+}
+
+function modalFilterOptions(items) {
+  const categories = uniqueStrings(items.map(modalCategory).filter(Boolean));
+  const preferred = modal?.type === "identity" ? IDENTITY_GRADES : modal?.type === "ego" ? EGO_RANKS : GIFT_TIERS;
+  const orderedCategories = [...preferred.filter((value) => categories.includes(value)), ...categories.filter((value) => !preferred.includes(value)).sort((a, b) => a.localeCompare(b, "ko"))];
+  const seasons = uniqueStrings(items.map((item) => item.season).filter(Boolean)).sort((a, b) => String(b).localeCompare(String(a), "ko"));
+  const keywordCounts = new Map();
+  for (const item of items) {
+    for (const keyword of uniqueStrings([...(item.keywords ?? []), ...(item.effectTags ?? [])])) {
+      keywordCounts.set(keyword, (keywordCounts.get(keyword) ?? 0) + 1);
+    }
+  }
+  const keywords = [...keywordCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ko")).slice(0, 12).map(([keyword]) => keyword);
+  return { categories: orderedCategories, seasons, keywords };
+}
+
+function currentModalItems() {
+  if (modal?.type === "identity") {
+    const current = identityById(selectedDeck()?.slots[modal.sinnerId]?.identityId);
+    return current ? [current] : [];
+  }
+  if (modal?.type === "ego") {
+    return (selectedDeck()?.slots[modal.sinnerId]?.egoIds ?? []).map(egoById).filter(Boolean);
+  }
+  return [];
+}
+
+function renderCurrentSelection() {
+  const items = currentModalItems();
+  if (modal?.type !== "identity" && modal?.type !== "ego") return "";
+  return `<aside class="current-selection-panel"><span class="current-selection-label">현재 ${modal.type === "identity" ? "인격" : "장착 E.G.O"}</span>${items.length ? items.map((item) => `
+    <button data-action="view-${modal.type}" data-id="${item.id}">${imageMarkup(item.imageId, item.name, item.name.slice(0, 1), "current-selection-image", item.imagePath, item.imagePosition)}<span><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml([modalCategory(item), ...(item.keywords ?? []).slice(0, 2)].filter(Boolean).join(" · "))}</small></span></button>`).join("") : '<p>아직 선택한 항목이 없습니다.</p>'}</aside>`;
+}
+
+function renderReleaseModal() {
+  const generatedAt = BUILT_IN_CATALOG.meta?.generatedAt
+    ? new Date(BUILT_IN_CATALOG.meta.generatedAt).toLocaleString("ko-KR")
+    : "기록 없음";
+  const counts = [
+    ["인격", BUILT_IN_CATALOG.identities.length],
+    ["E.G.O", BUILT_IN_CATALOG.egos.length],
+    ["기프트", BUILT_IN_CATALOG.gifts.length],
+    ["테마팩", BUILT_IN_CATALOG.themePacks.length],
+  ];
+
+  return `
+    <div class="modal-backdrop" data-action="close-modal">
+      <section class="modal release-modal" role="dialog" aria-modal="true" aria-label="업데이트 노트" data-modal-panel>
+        <div class="modal-head release-modal-head">
+          <div><div class="release-overline">LIMBUS LOCAL / RELEASE</div><h2>v${APP_RELEASE.version} · ${escapeHtml(APP_RELEASE.codename)}</h2><div class="muted small">${escapeHtml(APP_RELEASE.releasedAt)}</div></div>
+          <button class="icon-button" data-action="close-modal" title="닫기">${icon("close")}</button>
+        </div>
+        <div class="release-body">
+          <header class="release-intro"><span>MAJOR UPDATE</span><h3>${escapeHtml(APP_RELEASE.title)}</h3><p>${escapeHtml(APP_RELEASE.summary)}</p></header>
+          <div class="release-grid">${APP_RELEASE.sections.map((section, index) => `
+            <section class="release-section"><div class="release-section-index">0${index + 1}</div><h4>${escapeHtml(section.title)}</h4><ul>${section.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>
+          `).join("")}</div>
+          <section class="release-data-snapshot">
+            <div><span>DATA SNAPSHOT</span><strong>${escapeHtml(generatedAt)}</strong></div>
+            <dl>${counts.map(([label, count]) => `<div><dt>${label}</dt><dd>${count}</dd></div>`).join("")}</dl>
+          </section>
+        </div>
+      </section>
     </div>
   `;
 }
@@ -1138,6 +1506,10 @@ function renderModal() {
   }
   if (modal.type === "runner") {
     modalRoot.innerHTML = renderRunnerModal();
+    return;
+  }
+  if (modal.type === "release") {
+    modalRoot.innerHTML = renderReleaseModal();
     return;
   }
   if (modal.type === "identity-detail") {
@@ -1164,25 +1536,38 @@ function renderModal() {
   const config = modalConfig();
   const query = (modal.query ?? "").trim().toLowerCase();
   const keyword = (modal.keyword ?? "").trim().toLowerCase();
+  const filterOptions = modalFilterOptions(config.items);
   const filteredItems = config.items.filter((item) => {
     const allTags = [...(item.keywords ?? []), ...(item.effectTags ?? [])];
     const text = [item.name, item.grade, item.rank, item.tier, item.info, themeConditions(item), ...(item.bosses ?? []), ...allTags].filter(Boolean).join(" ").toLowerCase();
     const ownedMatch = !modal.ownedOnly || isOwned(modal.type, item.id);
-    return text.includes(query) && ownedMatch && (!keyword || allTags.some((value) => value.toLowerCase().includes(keyword)));
+    const categoryMatch = !modal.category || modalCategory(item) === modal.category;
+    const seasonMatch = !modal.season || item.season === modal.season;
+    const affinityMatch = modalAffinityMatch(item, modal.affinity);
+    return text.includes(query) && ownedMatch && categoryMatch && seasonMatch && affinityMatch && (!keyword || allTags.some((value) => value.toLowerCase().includes(keyword)));
   });
   const items = filteredItems.slice(0, modal.limit ?? 120);
 
   modalRoot.innerHTML = `
     <div class="modal-backdrop" data-action="close-modal">
-      <section class="modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(config.title)}" data-modal-panel>
-        <div class="modal-head"><h2>${escapeHtml(config.title)}</h2><button class="icon-button" data-action="close-modal" title="닫기">${icon("close")}</button></div>
-        <div class="modal-filters">
-          <input data-live="modal-query" value="${escapeHtml(modal.query ?? "")}" placeholder="이름 검색" autofocus />
-          ${modal.type === "theme" ? "" : `<input data-live="modal-keyword" value="${escapeHtml(modal.keyword ?? "")}" placeholder="키워드 검색" />`}
-          ${modal.type === "identity" || modal.type === "ego" ? `<button class="filter-toggle${modal.ownedOnly ? " active" : ""}" data-action="modal-owned">${icon("star")}보유만</button>` : ""}
+      <section class="modal selection-modal selection-modal-${modal.type}" role="dialog" aria-modal="true" aria-label="${escapeHtml(config.title)}" data-modal-panel>
+        <div class="modal-head"><div><h2>${escapeHtml(config.title)}</h2><div class="muted small">${filteredItems.length}개 후보 · 이미지를 눌러 바로 선택</div></div><button class="icon-button" data-action="close-modal" title="닫기">${icon("close")}</button></div>
+        <div class="selection-filter-area">
+          <div class="modal-filters">
+            <label class="modal-search">${icon("filter")}<input data-live="modal-query" value="${escapeHtml(modal.query ?? "")}" placeholder="이름, 효과, 키워드 검색" aria-label="선택 항목 검색" autofocus /></label>
+            ${filterOptions.categories.length ? `<select data-modal-filter="category" aria-label="등급 필터"><option value="">모든 등급</option>${filterOptions.categories.map((value) => `<option value="${escapeHtml(value)}" ${modal.category === value ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}</select>` : ""}
+            ${filterOptions.seasons.length ? `<select data-modal-filter="season" aria-label="시즌 필터"><option value="">모든 시즌</option>${filterOptions.seasons.map((value) => `<option value="${escapeHtml(value)}" ${modal.season === value ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}</select>` : ""}
+            ${modal.type === "identity" || modal.type === "ego" || modal.type === "gift" ? `<select data-modal-filter="affinity" aria-label="죄악 속성 필터"><option value="">모든 죄악</option>${AFFINITIES.map((affinity) => `<option value="${affinity.id}" ${modal.affinity === affinity.id ? "selected" : ""}>${affinity.name}</option>`).join("")}</select>` : ""}
+            ${modal.type === "identity" || modal.type === "ego" ? `<button class="filter-toggle${modal.ownedOnly ? " active" : ""}" data-action="modal-owned">${icon("star")}보유만</button>` : ""}
+            <button class="icon-button" data-action="modal-reset-filters" title="선택 필터 초기화">${icon("refresh")}</button>
+          </div>
+          ${filterOptions.keywords.length && modal.type !== "theme" ? `<div class="quick-filter-row">${filterOptions.keywords.map((value) => `<button class="${modal.keyword === value ? "active" : ""}" data-action="modal-keyword-chip" data-keyword="${escapeHtml(value)}">${escapeHtml(value)}</button>`).join("")}</div>` : ""}
         </div>
-        <div class="choice-grid">
-          ${items.length ? items.map((item) => renderChoiceCard(item, config.action)).join("") : `<div class="muted small">${escapeHtml(config.emptyMessage ?? "선택할 데이터가 없습니다. 데이터 관리에서 먼저 추가해 주세요.")}</div>`}
+        <div class="selection-content${currentModalItems().length || modal.type === "identity" || modal.type === "ego" ? " has-current" : ""}">
+          ${renderCurrentSelection()}
+          <div class="choice-grid">
+            ${items.length ? items.map((item) => renderChoiceCard(item, config.action)).join("") : `<div class="selection-empty">${escapeHtml(config.emptyMessage ?? "조건에 맞는 항목이 없습니다.")}</div>`}
+          </div>
         </div>
         ${items.length < filteredItems.length ? `<button class="btn load-more modal-more" data-action="modal-more">더 보기 (${filteredItems.length - items.length}개 남음)</button>` : ""}
       </section>
@@ -1211,30 +1596,38 @@ function modalConfig() {
   }
   if (modal.type === "theme") {
     const plan = selectedPlan();
-    const floor = activePlanFloors(plan)[Number(modal.floorIndex)]?.floor ?? 1;
+    const floorState = activePlanFloors(plan)[Number(modal.floorIndex)];
+    const floor = floorState?.floor ?? 1;
+    const selectedIds = modal.scope === "priority"
+      ? [...(floorState?.priorityPackIds ?? []), ...(floorState?.avoidPackIds ?? [])]
+      : modal.scope === "avoid"
+        ? [...(floorState?.avoidPackIds ?? []), ...(floorState?.priorityPackIds ?? [])]
+        : [];
     return {
-      title: `${floor}층 테마팩 선택`,
+      title: modal.scope === "priority" ? `${floor}층 우선순위 팩 추가` : modal.scope === "avoid" ? `${floor}층 회피 팩 추가` : modal.scope === "runtime" ? `${floor}층 실제 등장 팩 기록` : `${floor}층 목표 테마팩 선택`,
       action: "select-theme",
-      items: availableThemePacks(catalogItems("theme"), plan, floor).sort((a, b) => a.name.localeCompare(b.name, "ko")),
+      items: availableThemePacks(catalogItems("theme"), plan, floor).filter((pack) => !selectedIds.includes(pack.id)).sort((a, b) => a.name.localeCompare(b.name, "ko")),
     };
   }
   if (modal.type === "gift" && modal.scope === "start") {
     const selected = new Set(selectedPlan()?.startGiftIds ?? []);
     return { title: "시작 기프트 선택", action: "select-gift", items: catalogItems("gift").filter((gift) => !selected.has(gift.id)) };
   }
+  if (modal.type === "gift" && modal.scope === "runtime") {
+    const selected = new Set(selectedPlan()?.acquiredGiftIds ?? []);
+    return { title: "실제 획득 기프트 추가", action: "select-gift", items: catalogItems("gift").filter((gift) => !selected.has(gift.id)) };
+  }
   if (modal.type === "gift") {
     const plan = selectedPlan();
     const floor = plan?.floors[Number(modal.floorIndex)];
-    const pack = themePackById(floor?.targetPackId)
-      ?? catalogItems("theme").find((item) => item.name === floor?.targetPack)
-      ?? null;
+    const packs = floor ? plannedPacksForFloor(plan, floor) : [];
     const selected = new Set(floor?.targetGiftIds ?? []);
-    const items = themeGiftCandidateIds(pack).map(giftById).filter((gift) => gift && !selected.has(gift.id));
+    const items = uniqueStrings(packs.flatMap(themeGiftCandidateIds)).map(giftById).filter((gift) => gift && !selected.has(gift.id));
     return {
-      title: pack ? `${pack.name} · 등장 기프트` : "목표 기프트 선택",
+      title: packs.length === 1 ? `${packs[0].name} · 등장 기프트` : packs.length ? `${packs.length}개 후보 팩 · 통합 등장 기프트` : "목표 기프트 선택",
       action: "select-gift",
       items,
-      emptyMessage: pack ? "이 테마팩의 등장 기프트를 모두 목표에 추가했습니다." : "이 층의 테마팩을 먼저 선택해 주세요.",
+      emptyMessage: packs.length ? "후보 팩의 등장 기프트를 모두 목표에 추가했습니다." : "이 층의 팩 계획을 먼저 설정해 주세요.",
     };
   }
   return { title: "기프트 선택", action: "select-gift", items: catalogItems("gift") };
@@ -1243,18 +1636,42 @@ function modalConfig() {
 function renderChoiceCard(item, action) {
   if (modal.type === "theme") {
     return `
-      <button class="choice-card theme-choice-card" data-action="${action}" data-id="${item.id}">
-        ${renderThemePackCard(item, "choice")}
-      </button>
+      <article class="choice-wrap theme-choice-wrap"><button class="choice-card theme-choice-card" data-action="${action}" data-id="${item.id}">${renderThemePackCard(item, "choice")}</button><button class="choice-detail-button" data-action="view-theme" data-id="${item.id}" title="테마팩 상세">${icon("info")}</button></article>
     `;
   }
-  const meta = [item.grade ?? item.rank ?? item.tier, ...(item.keywords ?? []), ...(item.effectTags ?? [])].filter(Boolean).join(" · ");
+  const allTags = uniqueStrings([...(item.keywords ?? []), ...(item.effectTags ?? [])]);
+  const analysis = deckAnalysis(selectedDeck());
+  const deckKeywords = new Set(analysis.primaryTags.map(([name]) => name));
+  const itemProfileTags = modal.type === "identity"
+    ? uniqueStrings([...identityFactionTags(item), ...(item.keywords ?? []).filter((tag) => CORE_ARCHETYPE_TAGS.has(tag)), ...identitySpecialTags(item)])
+    : allTags;
+  const matches = itemProfileTags.filter((value) => deckKeywords.has(value));
+  const tagDelta = modal.type === "identity" ? identityTagDelta(item) : null;
+  const current = currentModalItems().some((currentItem) => currentItem.id === item.id);
+  const meta = [item.grade ?? item.rank ?? item.tier, ...allTags].filter(Boolean).join(" · ");
   return `
-    <button class="choice-card" data-action="${action}" data-id="${item.id}">
-      ${imageMarkup(item.imageId, item.name, item.name.slice(0, 1), "choice-image", item.imagePath, item.imagePosition)}
-      <span class="choice-copy"><span class="choice-title">${escapeHtml(item.name)}</span><span class="choice-meta">${escapeHtml(meta || "키워드 없음")}</span>${item.gameId ? `<span class="choice-id">ID ${escapeHtml(item.gameId)}</span>` : ""}</span>
-    </button>
+    <article class="choice-wrap">
+      <button class="choice-card choice-card-${modal.type}${current ? " current" : ""}" data-action="${action}" data-id="${item.id}">
+        ${imageMarkup(item.imageId, item.name, item.name.slice(0, 1), "choice-image", item.imagePath, item.imagePosition)}
+        <span class="choice-badges">${current ? '<b>현재</b>' : ""}${isOwned(modal.type, item.id) ? `<i title="보유 중">${icon("star")}</i>` : ""}</span>
+        <span class="choice-copy"><span class="choice-title">${escapeHtml(item.name)}</span><span class="choice-meta">${escapeHtml(meta || "키워드 없음")}</span><span class="choice-foot">${tagDelta?.added.length || tagDelta?.removed.length ? `<b>${tagDelta.added.length ? `+${escapeHtml(tagDelta.added.join(" · +"))}` : "태그 유지"}</b><em>${tagDelta.removed.length ? `-${escapeHtml(tagDelta.removed.join(" · -"))}` : "편성 태그 변화"}</em>` : matches.length ? `<b>공통 태그 ${matches.length}</b><em>${escapeHtml(matches.slice(0, 2).join(" · "))}</em>` : `<em>${item.gameId ? `ID ${escapeHtml(item.gameId)}` : "직접 등록"}</em>`}</span></span>
+      </button>
+      <button class="choice-detail-button" data-action="view-${modal.type}" data-id="${item.id}" title="${escapeHtml(item.name)} 상세">${icon("info")}</button>
+    </article>
   `;
+}
+
+function identityTagDelta(candidate) {
+  if (modal?.type !== "identity") return { added: [], removed: [] };
+  const deck = selectedDeck();
+  const activeEntries = orderedDeckSlots(deck).filter((entry) => entry.slot.enabled);
+  const before = new Set(identityProfile(activeEntries.map((entry) => identityById(entry.slot.identityId)).filter(Boolean)).primaryTags.map(([name]) => name));
+  const afterIdentities = activeEntries.map((entry) => entry.sinner.id === modal.sinnerId ? candidate : identityById(entry.slot.identityId)).filter(Boolean);
+  const after = new Set(identityProfile(afterIdentities).primaryTags.map(([name]) => name));
+  return {
+    added: [...after].filter((tag) => !before.has(tag)),
+    removed: [...before].filter((tag) => !after.has(tag)),
+  };
 }
 
 function renderThemeDetailModal(pack) {
@@ -1445,41 +1862,63 @@ function renderRunnerModal() {
   const floors = activePlanFloors(plan);
   if (ui.runnerFloor >= floors.length) ui.runnerFloor = Math.max(0, floors.length - 1);
   const trackedGiftIds = uniqueStrings([...(plan.startGiftIds ?? []), ...floors.flatMap((item) => item.targetGiftIds ?? [])]);
-  const total = plan.steps.length + floors.length + trackedGiftIds.length;
-  const completed = plan.completedStepIds.length + floors.filter((item) => item.complete).length + trackedGiftIds.filter((id) => plan.acquiredGiftIds.includes(id)).length;
+  const total = plan.steps.length + floors.length;
+  const completed = plan.completedStepIds.length + floors.filter((item) => item.complete).length;
   const percent = total ? Math.round((completed / total) * 100) : 0;
   const floor = floors[ui.runnerFloor] ?? floors[0];
-  const pack = themePackById(floor.targetPackId);
+  const plannedPacks = plannedPacksForFloor(plan, floor);
+  const avoidPacks = (floor.avoidPackIds ?? []).map(themePackById).filter(Boolean);
+  const actualPack = themePackById(floor.actualPackId);
+  const actualMatches = actualPack ? plannedPacks.some((pack) => pack.id === actualPack.id) : false;
+  const acquiredGiftIds = uniqueStrings(plan.acquiredGiftIds ?? []);
+  const unplannedGiftCount = acquiredGiftIds.filter((id) => !trackedGiftIds.includes(id)).length;
 
   return `
     <div class="modal-backdrop">
       <section class="modal runner-modal" role="dialog" aria-modal="true" aria-label="플랜 실행 모드" data-modal-panel>
         <div class="modal-head"><div><h2>${escapeHtml(plan.name)}</h2><div class="muted small">${escapeHtml(deck.name)} · ${escapeHtml(runModeById(runModeForPlan(plan)).label)}</div></div><div class="modal-head-actions"><button class="btn btn-quiet" data-action="reset-runner">진행 초기화</button><button class="icon-button" data-action="close-modal" title="닫기">${icon("close")}</button></div></div>
-        <div class="runner-summary"><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div><strong>${completed} / ${total}</strong></div>
+        <div class="runner-summary"><div><span>${floor.floor}층 진행 중</span><div class="progress-track"><div class="progress-fill" style="width:${percent}%"></div></div></div><strong>${floors.filter((item) => item.complete).length}/${floors.length}층 · ${plan.completedStepIds.length}/${plan.steps.length} 실행</strong></div>
+        <div class="runner-command-bar">
+          <label><span>다음 행동</span><input data-runner-field="runnerNextAction" value="${escapeHtml(plan.runnerNextAction)}" placeholder="예: 상점에서 탄환 기프트 강화" /></label>
+          <label class="runner-currency"><span>현재 코스트</span><input type="number" min="0" step="1" data-runner-field="runnerCurrency" value="${plan.runnerCurrency}" /></label>
+        </div>
+        <div class="segmented floor-tabs runner-floor-tabs">${floors.map((item, index) => `<button class="${ui.runnerFloor === index ? "active" : ""}${item.complete ? " complete" : ""}" data-action="runner-floor" data-index="${index}">${item.floor}층</button>`).join("")}</div>
         <div class="runner-content">
           <div class="runner-column">
+            ${(plan.objective || plan.notes) ? `<div class="runner-plan-brief"><span>런 목표</span><strong>${escapeHtml(plan.objective || "목표 미등록")}</strong>${plan.notes ? `<p>${escapeHtml(plan.notes)}</p>` : ""}</div>` : ""}
+            <div class="runner-section-head"><h3>획득 기프트</h3><div><span>${acquiredGiftIds.length}개${unplannedGiftCount ? ` · 계획 외 ${unplannedGiftCount}` : ""}</span><button class="btn" data-action="runner-add-gift">${icon("plus")}추가</button></div></div>
+            <div class="runner-inventory">${acquiredGiftIds.length ? acquiredGiftIds.map((id) => {
+              const gift = giftById(id);
+              const level = Math.max(0, Math.min(2, Number(plan.giftEnhancements?.[id]) || 0));
+              return `<article class="runner-inventory-item${trackedGiftIds.includes(id) ? " planned" : " unplanned"}">${imageMarkup(gift?.imageId, gift?.name ?? id, (gift?.name ?? "?").slice(0, 1), "runner-gift-image", gift?.imagePath)}<div><strong>${escapeHtml(gift?.name ?? id)}</strong><span>${trackedGiftIds.includes(id) ? "계획 목표" : "현장 추가"}</span></div><div class="runner-enhance"><button class="icon-button" data-action="runner-enhance" data-id="${id}" data-delta="-1" ${level <= 0 ? "disabled" : ""} title="강화 단계 내리기">${icon("minus")}</button><b>${level ? `+${level}` : "기본"}</b><button class="icon-button" data-action="runner-enhance" data-id="${id}" data-delta="1" ${level >= 2 ? "disabled" : ""} title="강화 단계 올리기">${icon("plus")}</button></div><button class="icon-button danger" data-action="runner-remove-gift" data-id="${id}" title="획득 목록에서 제거">${icon("close")}</button></article>`;
+            }).join("") : '<div class="runner-empty">획득한 기프트를 바로 추가하면 강화와 계획 일치 여부를 추적합니다.</div>'}</div>
+            <h3>목표 기프트</h3>
+            <div class="runner-gift-grid">${trackedGiftIds.length ? trackedGiftIds.map((id) => {
+              const gift = giftById(id);
+              const checked = acquiredGiftIds.includes(id);
+              return `<label class="runner-gift-card${checked ? " checked" : ""}"><input type="checkbox" data-runner-gift="${id}" ${checked ? "checked" : ""} /><span class="runner-gift-visual">${imageMarkup(gift?.imageId, gift?.name ?? id, (gift?.name ?? "?").slice(0, 1), "runner-gift-image", gift?.imagePath)}<strong>${escapeHtml(gift?.name ?? id)}</strong></span></label>`;
+            }).join("") : '<p class="muted small">추적할 목표 기프트가 없습니다.</p>'}</div>
             <h3>실행 순서</h3>
             ${plan.steps.length ? plan.steps.map((step, index) => {
               const checked = plan.completedStepIds.includes(step.id);
               return `<label class="runner-check${checked ? " checked" : ""}"><input type="checkbox" data-runner-step="${step.id}" ${checked ? "checked" : ""} /><span><strong>${index + 1}.</strong> ${escapeHtml(step.text)}</span></label>`;
             }).join("") : '<p class="muted small">등록한 실행 순서가 없습니다.</p>'}
-            <h3 style="margin-top:20px;">목표 기프트 획득</h3>
-            <div class="runner-gift-grid">${trackedGiftIds.length ? trackedGiftIds.map((id) => {
-              const gift = giftById(id);
-              const checked = plan.acquiredGiftIds.includes(id);
-              return `<label class="runner-gift-card${checked ? " checked" : ""}"><input type="checkbox" data-runner-gift="${id}" ${checked ? "checked" : ""} /><span class="runner-gift-visual">${imageMarkup(gift?.imageId, gift?.name ?? id, (gift?.name ?? "?").slice(0, 1), "runner-gift-image", gift?.imagePath)}<strong>${escapeHtml(gift?.name ?? id)}</strong></span></label>`;
-            }).join("") : '<p class="muted small">추적할 목표 기프트가 없습니다.</p>'}</div>
           </div>
           <div class="runner-column">
-            <div class="segmented floor-tabs" style="margin-bottom:14px;">${floors.map((item, index) => `<button class="${ui.runnerFloor === index ? "active" : ""}" data-action="runner-floor" data-index="${index}">${item.floor}층</button>`).join("")}</div>
-            <label class="runner-check${floor.complete ? " checked" : ""}"><input type="checkbox" data-runner-floor="${ui.runnerFloor}" ${floor.complete ? "checked" : ""} /><span><strong>${floor.floor}층 계획 완료</strong></span></label>
-            <h3 style="margin-top:18px;">목표 테마 팩</h3>
-            ${pack ? renderThemePackCard(pack, "runner") : `<p class="muted small">${escapeHtml(floor.targetPack || "등록하지 않음")}</p>`}
-            ${pack?.bosses?.length ? `<div class="muted small">보스: ${escapeHtml(pack.bosses.join(" · "))}</div>` : ""}
+            <label class="runner-check${floor.complete ? " checked" : ""}"><input type="checkbox" data-runner-floor="${ui.runnerFloor}" ${floor.complete ? "checked" : ""} /><span><strong>${floor.floor}층 실행 완료</strong></span></label>
+            <div class="runner-section-head actual-pack-head"><h3>실제 등장 팩</h3><div>${actualPack ? `<button class="icon-button" data-action="runner-clear-actual-pack" title="실제 팩 기록 지우기">${icon("close")}</button>` : ""}<button class="btn" data-action="runner-choose-actual-pack">${actualPack ? "변경" : "기록"}</button></div></div>
+            ${actualPack ? `<div class="runner-actual-pack ${actualMatches ? "matched" : "diverged"}">${renderThemePackCard(actualPack, "runner")}<strong>${actualMatches ? "계획 범위와 일치" : "계획 외 경로"}</strong></div>` : '<div class="runner-empty">실제로 등장한 팩을 기록하면 계획과 즉시 대조합니다.</div>'}
+            <h3>계획 기준</h3>
+            <div class="runner-planned-packs">${plannedPacks.length ? plannedPacks.map((pack, index) => `<div><b>${isAdaptiveFloor(plan, floor.floor) && !floor.useObservation ? `${index + 1}순위` : "목표"}</b><span>${escapeHtml(pack.name)}</span></div>`).join("") : '<span class="muted small">등록하지 않음</span>'}</div>
+            ${avoidPacks.length ? `<div class="runner-avoid"><span>회피</span>${avoidPacks.map((pack) => `<b>${escapeHtml(pack.name)}</b>`).join("")}</div>` : ""}
             <h3>목표 기프트</h3>
             <div class="runner-target-grid">${floor.targetGiftIds.length ? floor.targetGiftIds.map(giftById).filter(Boolean).map((gift) => `<span class="runner-target-card">${imageMarkup(gift.imageId, gift.name, gift.name.slice(0, 1), "runner-target-image", gift.imagePath)}<span>${escapeHtml(gift.name)}</span></span>`).join("") : '<span class="muted small">등록하지 않음</span>'}</div>
-            <h3 style="margin-top:18px;">층 메모</h3>
+            <h3>층 계획 메모</h3>
             <div class="runner-note">${escapeHtml(floor.notes || "메모 없음")}</div>
+            ${(plan.observationNotes || plan.skillReplacement) ? `<div class="runner-decision-grid"><div><span>관찰 기준</span><p>${escapeHtml(plan.observationNotes || "등록하지 않음")}</p></div><div><span>스킬 교체</span><p>${escapeHtml(plan.skillReplacement || "등록하지 않음")}</p></div></div>` : ""}
+            <label class="runner-live-note"><span>이 층의 실제 기록</span><textarea data-runner-floor-field="runtimeNotes" placeholder="구매, 리롤, 합성 결과와 다음 층 판단">${escapeHtml(floor.runtimeNotes)}</textarea></label>
+            <label class="runner-live-note"><span>런 전체 메모</span><textarea data-runner-field="runnerNotes" placeholder="계획 변경과 다음 런에 남길 내용">${escapeHtml(plan.runnerNotes)}</textarea></label>
+            ${plan.closingNotes ? `<div class="runner-closing-note"><span>마무리 판단</span><p>${escapeHtml(plan.closingNotes)}</p></div>` : ""}
           </div>
         </div>
       </section>
@@ -1623,10 +2062,29 @@ async function applyGameCode() {
 
 function toggleOwned(type, id) {
   const key = type === "identity" ? "identityIds" : "egoIds";
+  const knownKey = type === "identity" ? "identityKnownIds" : "egoKnownIds";
   if (!state.owned[key] || !id) return;
   const owned = state.owned[key].includes(id);
   state.owned[key] = owned ? state.owned[key].filter((value) => value !== id) : [...state.owned[key], id];
-  saveState(owned ? "보유 표시를 해제했습니다." : "보유 목록에 표시했습니다.");
+  state.owned[knownKey] = uniqueStrings([...state.owned[knownKey], id]);
+  saveState(owned ? "미보유로 표시했습니다." : "보유 목록에 표시했습니다.");
+  render();
+}
+
+function markCatalogResults(status) {
+  const type = ui.catalogType;
+  if (type !== "identity" && type !== "ego") return;
+  const ids = filteredCatalogItems(type).map((item) => item.id);
+  if (!ids.length) return;
+  if (status === "unowned" && !confirm(`현재 검색 결과 ${ids.length}개를 모두 미보유로 표시할까요?`)) return;
+  const key = type === "identity" ? "identityIds" : "egoIds";
+  const knownKey = type === "identity" ? "identityKnownIds" : "egoKnownIds";
+  const idSet = new Set(ids);
+  state.owned[knownKey] = uniqueStrings([...state.owned[knownKey], ...ids]);
+  state.owned[key] = status === "owned"
+    ? uniqueStrings([...state.owned[key], ...ids])
+    : state.owned[key].filter((id) => !idSet.has(id));
+  saveState(`${ids.length}개 항목을 ${status === "owned" ? "보유" : "미보유"}로 표시했습니다.`);
   render();
 }
 
@@ -1657,15 +2115,14 @@ function addRecommendedGift(id, floorIndex) {
   const plan = selectedPlan();
   const floor = plan?.floors[floorIndex];
   if (!floor) return;
-  const pack = themePackById(floor.targetPackId)
-    ?? catalogItems("theme").find((item) => item.name === floor.targetPack)
-    ?? null;
-  if (!pack) {
-    toast("이 층의 테마팩을 먼저 선택해 주세요.", true);
+  const packs = plannedPacksForFloor(plan, floor);
+  if (!packs.length) {
+    toast("이 층의 팩 계획을 먼저 설정해 주세요.", true);
     return;
   }
-  if (!themeGiftCandidateIds(pack).includes(id)) {
-    toast(`${pack.name}에서 등장하는 기프트가 아닙니다.`, true);
+  const candidateIds = new Set(packs.flatMap(themeGiftCandidateIds));
+  if (!candidateIds.has(id)) {
+    toast("현재 후보 팩에서 등장하는 기프트가 아닙니다.", true);
     return;
   }
   if (floor.targetGiftIds.includes(id)) {
@@ -1695,8 +2152,14 @@ function resetRunner() {
   if (!plan || !confirm("실행 모드의 체크 기록을 모두 초기화할까요?")) return;
   plan.completedStepIds = [];
   plan.acquiredGiftIds = [];
+  plan.giftEnhancements = {};
+  plan.runnerNextAction = "";
+  plan.runnerCurrency = 0;
+  plan.runnerNotes = "";
   plan.floors.forEach((floor) => {
     floor.complete = false;
+    floor.actualPackId = "";
+    floor.runtimeNotes = "";
   });
   touchPlan(plan);
   saveState("실행 진행 기록을 초기화했습니다.");
@@ -1711,6 +2174,9 @@ app.addEventListener("click", async (event) => {
   if (action === "change-tab") {
     ui.tab = button.dataset.tab;
     render();
+  } else if (action === "show-release") {
+    modal = { type: "release" };
+    renderModal();
   } else if (action === "add-deck") {
     const deck = createDeck(`새 덱 ${state.decks.length + 1}`);
     state.decks.unshift(deck);
@@ -1740,6 +2206,12 @@ app.addEventListener("click", async (event) => {
   } else if (action === "view-theme") {
     modal = { type: "theme-detail", themeId: button.dataset.id };
     renderModal();
+  } else if (action === "view-gift") {
+    modal = { type: "gift-detail", giftId: button.dataset.id };
+    renderModal();
+  } else if (action === "view-theme") {
+    modal = { type: "theme-detail", themeId: button.dataset.id };
+    renderModal();
   } else if (action === "choose-ego") {
     modal = { type: "ego", sinnerId: button.dataset.sinnerId, query: "", keyword: "" };
     renderModal();
@@ -1752,6 +2224,8 @@ app.addEventListener("click", async (event) => {
   } else if (action === "goto-plan") {
     ui.tab = "plan";
     render();
+  } else if (action === "scroll-plan-section") {
+    document.getElementById(button.dataset.target)?.scrollIntoView({ behavior: "smooth", block: "start" });
   } else if (action === "create-plan") {
     const deck = selectedDeck();
     const plan = createPlan(nextPlanName(deck));
@@ -1810,7 +2284,7 @@ app.addEventListener("click", async (event) => {
     };
     renderModal();
   } else if (action === "choose-theme") {
-    modal = { type: "theme", floorIndex: Number(button.dataset.floorIndex), query: "", keyword: "", limit: 120 };
+    modal = { type: "theme", scope: button.dataset.themeScope ?? "exact", floorIndex: Number(button.dataset.floorIndex), query: "", keyword: "", limit: 120 };
     renderModal();
   } else if (action === "clear-theme") {
     const plan = selectedPlan();
@@ -1818,6 +2292,16 @@ app.addEventListener("click", async (event) => {
     if (floor) {
       floor.targetPackId = "";
       floor.targetPack = "";
+      touchPlan(plan);
+      saveState();
+      render();
+    }
+  } else if (action === "remove-floor-pack") {
+    const plan = selectedPlan();
+    const floor = plan?.floors[Number(button.dataset.floorIndex)];
+    if (floor) {
+      const key = button.dataset.list === "avoid" ? "avoidPackIds" : "priorityPackIds";
+      floor[key] = floor[key].filter((id) => id !== button.dataset.id);
       touchPlan(plan);
       saveState();
       render();
@@ -1832,7 +2316,9 @@ app.addEventListener("click", async (event) => {
     deletePlanStep(button.dataset.id);
   } else if (action === "open-runner") {
     modal = { type: "runner" };
-    ui.runnerFloor = 0;
+    const floors = activePlanFloors(selectedPlan());
+    const nextFloor = floors.findIndex((floor) => !floor.complete);
+    ui.runnerFloor = nextFloor >= 0 ? nextFloor : Math.max(0, floors.length - 1);
     renderModal();
   } else if (action === "runner-floor") {
     ui.runnerFloor = Number(button.dataset.index);
@@ -1848,11 +2334,27 @@ app.addEventListener("click", async (event) => {
   } else if (action === "catalog-type") {
     ui.catalogType = button.dataset.type;
     ui.catalogSearch = "";
-    ui.catalogLimit = 100;
+    ui.catalogSinner = "";
+    ui.catalogCategory = "";
+    ui.catalogOwnedOnly = false;
+    ui.catalogLimit = 60;
+    render();
+  } else if (action === "catalog-owned-only") {
+    ui.catalogOwnedOnly = !ui.catalogOwnedOnly;
+    ui.catalogLimit = 60;
+    render();
+  } else if (action === "catalog-reset-filters") {
+    ui.catalogSearch = "";
+    ui.catalogSinner = "";
+    ui.catalogCategory = "";
+    ui.catalogOwnedOnly = false;
+    ui.catalogLimit = 60;
     render();
   } else if (action === "catalog-more") {
-    ui.catalogLimit += 100;
+    ui.catalogLimit += 60;
     render();
+  } else if (action === "catalog-mark-results") {
+    markCatalogResults(button.dataset.status);
   } else if (action === "toggle-owned") {
     toggleOwned(button.dataset.type, button.dataset.id);
   } else if (action === "update-catalog") {
@@ -1878,7 +2380,23 @@ modalRoot.addEventListener("click", async (event) => {
   const action = button.dataset.action;
   if (action === "close-modal") {
     if (event.target.closest("[data-modal-panel]") && !event.target.closest(".modal-head .icon-button")) return;
-    modal = null;
+    modal = modal?.returnTo ?? null;
+    renderModal();
+  } else if (action === "view-identity") {
+    const returnTo = modal?.type === "identity" ? { ...modal } : null;
+    modal = { type: "identity-detail", identityId: button.dataset.id, returnTo };
+    renderModal();
+  } else if (action === "view-ego") {
+    const returnTo = modal?.type === "ego" ? { ...modal } : null;
+    modal = { type: "ego-detail", egoId: button.dataset.id, returnTo };
+    renderModal();
+  } else if (action === "view-gift") {
+    const returnTo = modal?.type === "gift" ? { ...modal } : null;
+    modal = { type: "gift-detail", giftId: button.dataset.id, returnTo };
+    renderModal();
+  } else if (action === "view-theme") {
+    const returnTo = modal?.type === "theme" ? { ...modal } : null;
+    modal = { type: "theme-detail", themeId: button.dataset.id, returnTo };
     renderModal();
   } else if (action === "select-identity") {
     const deck = selectedDeck();
@@ -1909,18 +2427,69 @@ modalRoot.addEventListener("click", async (event) => {
     const floor = plan?.floors[Number(modal.floorIndex)];
     const pack = themePackById(button.dataset.id);
     if (floor && pack) {
-      floor.targetPackId = pack.id;
-      floor.targetPack = pack.name;
+      const returnToRunner = modal.scope === "runtime";
+      if (modal.scope === "priority") {
+        floor.priorityPackIds = uniqueStrings([...(floor.priorityPackIds ?? []), pack.id]).slice(0, 3);
+        floor.avoidPackIds = (floor.avoidPackIds ?? []).filter((id) => id !== pack.id);
+      } else if (modal.scope === "avoid") {
+        floor.avoidPackIds = uniqueStrings([...(floor.avoidPackIds ?? []), pack.id]).slice(0, 3);
+        floor.priorityPackIds = (floor.priorityPackIds ?? []).filter((id) => id !== pack.id);
+      } else if (modal.scope === "runtime") {
+        floor.actualPackId = pack.id;
+      } else {
+        floor.targetPackId = pack.id;
+        floor.targetPack = pack.name;
+      }
       touchPlan(plan);
       saveState();
-      modal = null;
+      modal = returnToRunner ? { type: "runner" } : null;
       render();
     }
   } else if (action === "runner-floor") {
     ui.runnerFloor = Number(button.dataset.index);
     renderModal();
+  } else if (action === "runner-add-gift") {
+    modal = { type: "gift", scope: "runtime", query: "", keyword: "", limit: 120, returnTo: { type: "runner" } };
+    renderModal();
+  } else if (action === "runner-enhance") {
+    const plan = selectedPlan();
+    const id = button.dataset.id;
+    const current = Number(plan.giftEnhancements[id]) || 0;
+    plan.giftEnhancements[id] = Math.max(0, Math.min(2, current + Number(button.dataset.delta)));
+    touchPlan(plan);
+    saveState();
+    renderModal();
+  } else if (action === "runner-remove-gift") {
+    const plan = selectedPlan();
+    plan.acquiredGiftIds = plan.acquiredGiftIds.filter((id) => id !== button.dataset.id);
+    delete plan.giftEnhancements[button.dataset.id];
+    touchPlan(plan);
+    saveState();
+    renderModal();
+  } else if (action === "runner-choose-actual-pack") {
+    modal = { type: "theme", scope: "runtime", floorIndex: ui.runnerFloor, query: "", keyword: "", limit: 120, returnTo: { type: "runner" } };
+    renderModal();
+  } else if (action === "runner-clear-actual-pack") {
+    const plan = selectedPlan();
+    plan.floors[ui.runnerFloor].actualPackId = "";
+    touchPlan(plan);
+    saveState();
+    renderModal();
   } else if (action === "modal-owned") {
     modal.ownedOnly = !modal.ownedOnly;
+    modal.limit = 120;
+    renderModal();
+  } else if (action === "modal-keyword-chip") {
+    modal.keyword = modal.keyword === button.dataset.keyword ? "" : button.dataset.keyword;
+    modal.limit = 120;
+    renderModal();
+  } else if (action === "modal-reset-filters") {
+    modal.query = "";
+    modal.keyword = "";
+    modal.category = "";
+    modal.season = "";
+    modal.affinity = "";
+    modal.ownedOnly = false;
     modal.limit = 120;
     renderModal();
   } else if (action === "modal-more") {
@@ -1935,6 +2504,26 @@ app.addEventListener("input", handleLiveInput);
 modalRoot.addEventListener("input", handleLiveInput);
 
 function handleLiveInput(event) {
+  const runnerField = event.target.dataset.runnerField;
+  if (runnerField) {
+    const plan = selectedPlan();
+    if (!plan) return;
+    plan[runnerField] = runnerField === "runnerCurrency" ? Math.max(0, Number(event.target.value) || 0) : event.target.value;
+    touchPlan(plan);
+    saveState();
+    return;
+  }
+
+  const runnerFloorField = event.target.dataset.runnerFloorField;
+  if (runnerFloorField) {
+    const plan = selectedPlan();
+    if (!plan) return;
+    plan.floors[ui.runnerFloor][runnerFloorField] = event.target.value;
+    touchPlan(plan);
+    saveState();
+    return;
+  }
+
   const deckField = event.target.dataset.deckField;
   if (deckField) {
     const deck = selectedDeck();
@@ -1965,7 +2554,7 @@ function handleLiveInput(event) {
     const plan = selectedPlan();
     if (!plan) return;
     const floor = plan.floors[ui.floor];
-    floor[floorField] = event.target.value;
+    floor[floorField] = event.target.type === "checkbox" ? event.target.checked : event.target.value;
     if (floorField === "targetPackId") floor.targetPack = themePackById(event.target.value)?.name ?? "";
     touchPlan(plan);
     saveState();
@@ -1997,7 +2586,7 @@ function handleLiveInput(event) {
     input?.setSelectionRange(cursor, cursor);
   } else if (type === "catalog-search") {
     ui.catalogSearch = event.target.value;
-    ui.catalogLimit = 100;
+    ui.catalogLimit = 60;
     const cursor = event.target.selectionStart;
     render();
     const input = document.querySelector('[data-live="catalog-search"]');
@@ -2023,6 +2612,15 @@ function handleLiveInput(event) {
 }
 
 app.addEventListener("change", (event) => {
+  const catalogFilter = event.target.dataset.catalogFilter;
+  if (catalogFilter) {
+    if (catalogFilter === "sinner") ui.catalogSinner = event.target.value;
+    if (catalogFilter === "category") ui.catalogCategory = event.target.value;
+    ui.catalogLimit = 60;
+    render();
+    return;
+  }
+
   if (event.target.dataset.planSelect !== undefined) {
     const deck = selectedDeck();
     if (deck.planIds.includes(event.target.value)) {
@@ -2065,7 +2663,7 @@ app.addEventListener("change", (event) => {
   if (floorField) {
     const plan = selectedPlan();
     const floor = plan.floors[ui.floor];
-    floor[floorField] = event.target.value;
+    floor[floorField] = event.target.type === "checkbox" ? event.target.checked : event.target.value;
     if (floorField === "targetPackId") floor.targetPack = themePackById(event.target.value)?.name ?? "";
     touchPlan(plan);
     saveState();
@@ -2074,6 +2672,13 @@ app.addEventListener("change", (event) => {
 });
 
 modalRoot.addEventListener("change", (event) => {
+  const modalFilter = event.target.dataset.modalFilter;
+  if (modalFilter && modal) {
+    modal[modalFilter] = event.target.value;
+    modal.limit = 120;
+    renderModal();
+    return;
+  }
   const plan = selectedPlan();
   if (!plan) return;
   if (event.target.dataset.runnerStep) {
@@ -2089,6 +2694,8 @@ modalRoot.addEventListener("change", (event) => {
     plan.acquiredGiftIds = event.target.checked
       ? [...new Set([...plan.acquiredGiftIds, id])]
       : plan.acquiredGiftIds.filter((value) => value !== id);
+    if (event.target.checked) plan.giftEnhancements[id] ??= 0;
+    else delete plan.giftEnhancements[id];
     touchPlan(plan);
     saveState();
     renderModal();
@@ -2211,7 +2818,7 @@ importInput.addEventListener("change", async () => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && modal) {
-    modal = null;
+    modal = modal.returnTo ?? null;
     renderModal();
   }
   if (event.key === "Enter" && event.target.id === "new-step-text") {
@@ -2247,22 +2854,25 @@ function removeGiftFromPlan(dataset) {
 
 function addGiftToPlan(id) {
   const plan = selectedPlan();
+  const returnToRunner = modal.scope === "runtime";
   if (modal.scope === "start") {
     if (!plan.startGiftIds.includes(id)) plan.startGiftIds.push(id);
+  } else if (modal.scope === "runtime") {
+    if (!plan.acquiredGiftIds.includes(id)) plan.acquiredGiftIds.push(id);
+    plan.giftEnhancements[id] ??= 0;
   } else {
     const floor = plan.floors[Number(modal.floorIndex)];
-    const pack = themePackById(floor.targetPackId)
-      ?? catalogItems("theme").find((item) => item.name === floor.targetPack)
-      ?? null;
-    if (!pack || !themeGiftCandidateIds(pack).includes(id)) {
-      toast(pack ? `${pack.name}에서 등장하는 기프트가 아닙니다.` : "이 층의 테마팩을 먼저 선택해 주세요.", true);
+    const packs = plannedPacksForFloor(plan, floor);
+    const candidateIds = new Set(packs.flatMap(themeGiftCandidateIds));
+    if (!packs.length || !candidateIds.has(id)) {
+      toast(packs.length ? "현재 후보 팩에서 등장하는 기프트가 아닙니다." : "이 층의 팩 계획을 먼저 설정해 주세요.", true);
       return;
     }
     if (!floor.targetGiftIds.includes(id)) floor.targetGiftIds.push(id);
   }
   touchPlan(plan);
   saveState();
-  modal = null;
+  modal = returnToRunner ? { type: "runner" } : null;
   render();
 }
 
