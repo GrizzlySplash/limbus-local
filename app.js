@@ -1,7 +1,7 @@
-import { decodeTeamCode, encodeTeamCode } from "./team-code.js?v=1.0.0";
-import { RUN_MODES, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, runModeById, runModeForPlan, themeGiftCandidateIds } from "./planner-rules.js?v=1.0.0";
-import { decodePlanCode, encodePlanCode } from "./plan-code.js?v=1.0.0";
-import { APP_RELEASE } from "./release-notes.js?v=1.0.0";
+import { decodeTeamCode, encodeTeamCode } from "./team-code.js?v=1.0.1";
+import { RUN_MODES, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, runModeById, runModeForPlan, themeGiftCandidateIds } from "./planner-rules.js?v=1.0.1";
+import { decodePlanCode, encodePlanCode } from "./plan-code.js?v=1.0.1";
+import { APP_RELEASE } from "./release-notes.js?v=1.0.1";
 
 const STORAGE_KEY = "limbus-local-state-v1";
 const MEDIA_DB = "limbus-local-media-v1";
@@ -2272,8 +2272,18 @@ app.addEventListener("click", async (event) => {
   } else if (action === "import-plan-code") {
     importPlanCode();
   } else if (action === "select-floor") {
+    const floorRail = document.querySelector(".floor-rail");
+    const railPosition = {
+      top: floorRail?.scrollTop ?? 0,
+      left: floorRail?.scrollLeft ?? 0,
+    };
     ui.floor = Number(button.dataset.index);
     render();
+    const nextFloorRail = document.querySelector(".floor-rail");
+    if (nextFloorRail) {
+      nextFloorRail.scrollTop = railPosition.top;
+      nextFloorRail.scrollLeft = railPosition.left;
+    }
   } else if (action === "choose-gift") {
     modal = {
       type: "gift",

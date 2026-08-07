@@ -1,9 +1,9 @@
 export const APP_RELEASE = {
-  version: "1.0.0",
+  version: "1.0.1",
   codename: "MIRROR PROTOCOL",
   releasedAt: "2026-08-08",
-  title: "거울던전 연구실 재구축",
-  summary: "진지하게 거울던전을 파고드는 플레이어를 위해 덱 분석, 층 계획, 실제 런 기록을 하나의 흐름으로 다시 설계했습니다.",
+  title: "층별 계획 탐색 안정화",
+  summary: "후반 층을 선택할 때 층 목록이 1층으로 되돌아가던 문제를 고쳤습니다. 데스크톱의 세로 위치와 모바일의 가로 위치가 모두 유지됩니다.",
   sections: [
     {
       title: "덱 정체성",
