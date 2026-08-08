@@ -7,6 +7,14 @@ export const RUN_MODES = [
 
 export const MAX_PLAN_FLOORS = 15;
 
+export const START_GIFT_LIMITS = {
+  keyword: 3,
+  observation: 3,
+  total: 6,
+};
+
+export const START_GIFT_KEYWORDS = ["화상", "출혈", "진동", "파열", "침잠", "호흡", "충전"];
+
 export function runModeById(id) {
   return RUN_MODES.find((mode) => mode.id === id) ?? RUN_MODES[1];
 }
@@ -88,4 +96,30 @@ export function availableThemePacks(themePacks, plan, floorNumber) {
 export function themeGiftCandidateIds(pack) {
   const ids = pack?.availableGiftIds?.length ? pack.availableGiftIds : pack?.giftIds ?? [];
   return [...new Set(ids.filter(Boolean))];
+}
+
+export function isObservationGiftCandidate(gift) {
+  return gift?.availability === "general" && gift?.tier !== "-";
+}
+
+export function startGiftKeywordForGift(gift) {
+  const tags = [gift?.archetype, ...(gift?.keywords ?? [])].filter(Boolean);
+  return START_GIFT_KEYWORDS.find((keyword) => tags.includes(keyword)) ?? tags[0] ?? "";
+}
+
+export function startKeywordGiftCandidates(gifts, keyword) {
+  if (!keyword) return [];
+  return gifts.filter((gift) => isObservationGiftCandidate(gift)
+    && [gift.archetype, ...(gift.keywords ?? [])].filter(Boolean).includes(keyword));
+}
+
+export function observationGiftCandidates(gifts) {
+  return gifts.filter(isObservationGiftCandidate);
+}
+
+export function planStartGiftIds(plan) {
+  return [...new Set([
+    ...(Array.isArray(plan?.startGiftIds) ? plan.startGiftIds : []),
+    ...(Array.isArray(plan?.observationGiftIds) ? plan.observationGiftIds : []),
+  ].filter(Boolean))].slice(0, START_GIFT_LIMITS.total);
 }

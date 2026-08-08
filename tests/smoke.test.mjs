@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeTeamCode, encodeTeamCode, TEAM_CODE_SAMPLE } from "../team-code.js";
 import { decodePlanCode, encodePlanCode, PLAN_CODE_PREFIX } from "../plan-code.js";
-import { activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, themeGiftCandidateIds } from "../planner-rules.js";
+import { START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, startKeywordGiftCandidates, themeGiftCandidateIds } from "../planner-rules.js";
 import { APP_RELEASE } from "../release-notes.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -64,6 +64,10 @@ assert.ok(temptationPack?.availableGiftIds.length >= 75, "현혹, 방황, 불신
 assert.ok(temptationPack?.availableGiftIds.includes("gift-wiki-spiderwebentangledinred"), "최신 전용 기프트가 테마팩 후보에서 누락되었습니다.");
 assert.deepEqual(themeGiftCandidateIds({ availableGiftIds: ["gift-1", "gift-1", "gift-2"] }), ["gift-1", "gift-2"]);
 assert.deepEqual(themeGiftCandidateIds({ giftIds: ["gift-3"] }), ["gift-3"], "이전 테마팩 데이터도 전용 기프트로 대체 표시해야 합니다.");
+assert.equal(START_GIFT_LIMITS.total, 6, "시작 기프트 총 선택 한도는 6개여야 합니다.");
+assert.ok(startKeywordGiftCandidates(catalog.gifts, "화상").every((gift) => gift.availability === "general" && [gift.archetype, ...(gift.keywords ?? [])].includes("화상")), "화상 시작 기프트 후보가 일반 키워드 풀로 제한되지 않았습니다.");
+assert.ok(observationGiftCandidates(catalog.gifts).every((gift) => gift.availability === "general"), "관측 후보는 일반 기프트만 포함해야 합니다.");
+assert.deepEqual(planStartGiftIds({ startGiftIds: ["gift-a", "gift-b", "gift-a"], observationGiftIds: ["gift-c", "gift-d"] }), ["gift-a", "gift-b", "gift-c", "gift-d"]);
 const temptationImage = await readFile(path.join(root, "assets", "catalog", "themes", "1024.png"));
 assert.equal(temptationImage.readUInt32BE(16), 380, "테마팩 전용 이미지 너비가 다릅니다.");
 assert.equal(temptationImage.readUInt32BE(20), 690, "테마팩 전용 이미지 높이가 다릅니다.");
@@ -125,7 +129,9 @@ const sourcePlan = {
   observationNotes: "2층까지 핵심 기프트 확인",
   skillReplacement: "1스킬을 2스킬로 교체",
   closingNotes: "최종 보스 전 자원 보존",
-  startGiftIds: ["gift-1"],
+  startGiftIds: ["gift-9001", "gift-9003", "gift-9006"],
+  observationGiftIds: ["gift-9002", "gift-9011", "gift-9022"],
+  startGiftKeyword: "화상",
   floors: createPlanFloors([
     { targetPackId: "theme-standard-1", targetPack: "테스트", targetGiftIds: ["gift-2"], notes: "강화" },
     {}, {}, {}, {},
@@ -143,6 +149,9 @@ assert.equal(decodedPlan.objective, sourcePlan.objective);
 assert.equal(decodedPlan.observationNotes, sourcePlan.observationNotes);
 assert.equal(decodedPlan.skillReplacement, sourcePlan.skillReplacement);
 assert.equal(decodedPlan.closingNotes, sourcePlan.closingNotes);
+assert.deepEqual(decodedPlan.startGiftIds, sourcePlan.startGiftIds);
+assert.deepEqual(decodedPlan.observationGiftIds, sourcePlan.observationGiftIds);
+assert.equal(decodedPlan.startGiftKeyword, "화상");
 assert.equal(decodedPlan.floors[0].targetPackId, "theme-standard-1");
 assert.deepEqual(decodedPlan.floors[5].priorityPackIds, ["theme-priority-1", "theme-priority-2"]);
 assert.deepEqual(decodedPlan.floors[5].avoidPackIds, ["theme-avoid-1"]);

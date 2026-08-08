@@ -24,6 +24,8 @@ function planPayload(plan) {
     skillReplacement: String(plan?.skillReplacement ?? ""),
     closingNotes: String(plan?.closingNotes ?? ""),
     startGiftIds: Array.isArray(plan?.startGiftIds) ? plan.startGiftIds : [],
+    observationGiftIds: Array.isArray(plan?.observationGiftIds) ? plan.observationGiftIds : [],
+    startGiftKeyword: String(plan?.startGiftKeyword ?? ""),
     floors: Array.isArray(plan?.floors) ? plan.floors.map((floor, index) => ({
       floor: index + 1,
       targetPackId: String(floor?.targetPackId ?? ""),

@@ -1,5 +1,5 @@
 import { decodeTeamCode, encodeTeamCode } from "./team-code.js?v=1.0.1";
-import { RUN_MODES, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, planFloorCount, runModeById, runModeForPlan, themeGiftCandidateIds } from "./planner-rules.js?v=1.0.1";
+import { RUN_MODES, START_GIFT_KEYWORDS, START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, runModeById, runModeForPlan, startGiftKeywordForGift, startKeywordGiftCandidates, themeGiftCandidateIds } from "./planner-rules.js?v=1.0.1";
 import { decodePlanCode, encodePlanCode } from "./plan-code.js?v=1.0.1";
 import { APP_RELEASE } from "./release-notes.js?v=1.0.1";
 
@@ -289,7 +289,7 @@ function createDeck(name = "새 덱") {
 
 function createPlan(name = "HARD 플랜 1", source = {}) {
   const runMode = runModeById(source.runMode).id;
-  return {
+  return normalizeStartGiftPlan({
     id: uid("plan"),
     name,
     difficulty: runModeById(runMode).difficulty,
@@ -300,6 +300,8 @@ function createPlan(name = "HARD 플랜 1", source = {}) {
     skillReplacement: String(source.skillReplacement ?? ""),
     closingNotes: String(source.closingNotes ?? ""),
     startGiftIds: Array.isArray(source.startGiftIds) ? [...new Set(source.startGiftIds)] : [],
+    observationGiftIds: Array.isArray(source.observationGiftIds) ? [...new Set(source.observationGiftIds)] : undefined,
+    startGiftKeyword: String(source.startGiftKeyword ?? ""),
     floors: createPlanFloors(Array.isArray(source.floors) ? source.floors : []),
     steps: Array.isArray(source.steps)
       ? source.steps.map((step) => ({ id: uid("step"), text: String(step.text ?? "").trim() })).filter((step) => step.text)
@@ -312,7 +314,7 @@ function createPlan(name = "HARD 플랜 1", source = {}) {
     runnerNotes: "",
     createdAt: nowIso(),
     updatedAt: nowIso(),
-  };
+  });
 }
 
 function initialState() {
@@ -391,6 +393,9 @@ function normalizeState(candidate) {
     plan.skillReplacement = String(plan.skillReplacement ?? "");
     plan.closingNotes = String(plan.closingNotes ?? "");
     plan.startGiftIds = Array.isArray(plan.startGiftIds) ? plan.startGiftIds : [];
+    plan.observationGiftIds = Array.isArray(plan.observationGiftIds) ? plan.observationGiftIds : undefined;
+    plan.startGiftKeyword = String(plan.startGiftKeyword ?? "");
+    normalizeStartGiftPlan(plan);
     plan.steps = Array.isArray(plan.steps) ? plan.steps : [];
     plan.completedStepIds = Array.isArray(plan.completedStepIds) ? plan.completedStepIds : [];
     plan.acquiredGiftIds = Array.isArray(plan.acquiredGiftIds) ? plan.acquiredGiftIds : [];
@@ -509,6 +514,20 @@ function giftById(id) {
   return state.catalog.gifts.find((gift) => gift.id === id)
     ?? BUILT_IN_CATALOG.gifts.find((gift) => gift.id === id)
     ?? null;
+}
+
+function normalizeStartGiftPlan(plan) {
+  const hasExplicitObservation = Array.isArray(plan.observationGiftIds);
+  const startIds = Array.isArray(plan.startGiftIds) ? [...new Set(plan.startGiftIds.filter(Boolean))] : [];
+  const observationIds = hasExplicitObservation ? [...new Set(plan.observationGiftIds.filter(Boolean))] : startIds.slice(START_GIFT_LIMITS.keyword);
+  plan.startGiftIds = startIds.slice(0, START_GIFT_LIMITS.keyword);
+  plan.observationGiftIds = observationIds
+    .filter((id) => !plan.startGiftIds.includes(id))
+    .slice(0, START_GIFT_LIMITS.observation);
+
+  const keyword = String(plan.startGiftKeyword ?? "").trim();
+  plan.startGiftKeyword = keyword || startGiftKeywordForGift(giftById(plan.startGiftIds[0])) || "";
+  return plan;
 }
 
 function themePackById(id) {
@@ -993,7 +1012,7 @@ function planReadiness(plan) {
   const states = floors.map((floor) => floorPlanState(plan, floor));
   const readyFloors = states.filter((state) => state === "ready").length;
   const partialFloors = states.filter((state) => state === "partial").length;
-  const briefPoints = Number(Boolean(plan.objective.trim())) + Number(Boolean(plan.notes.trim())) + Number(Boolean(plan.startGiftIds.length));
+  const briefPoints = Number(Boolean(plan.objective.trim())) + Number(Boolean(plan.notes.trim())) + Number(Boolean(planStartGiftIds(plan).length));
   const earned = readyFloors + partialFloors * 0.5 + briefPoints;
   return {
     readyFloors,
@@ -1040,7 +1059,8 @@ function renderPlanEditor(deck) {
   const deploymentAnalysis = deckAnalysis(deck);
   const recommendations = plannedPacks.length ? recommendedGifts(deck, plan, selectedPackGiftSet) : [];
   const readiness = planReadiness(plan);
-  const trackedGiftIds = uniqueStrings([...(plan.startGiftIds ?? []), ...floors.flatMap((item) => item.targetGiftIds ?? [])]);
+  const trackedGiftIds = uniqueStrings([...planStartGiftIds(plan), ...floors.flatMap((item) => item.targetGiftIds ?? [])]);
+  const startGiftCount = planStartGiftIds(plan).length;
   const previewPack = plannedPacks[0] ?? null;
   const topDeckKeywords = deploymentAnalysis.primaryTags.slice(0, 6).map(([name]) => name);
   return `
@@ -1079,7 +1099,7 @@ function renderPlanEditor(deck) {
 
     <nav class="plan-workflow" aria-label="플랜 작성 단계">
       <button class="${plan.objective && plan.notes ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-brief"><span>01</span>${icon("target")}목표</button>
-      <button class="${plan.startGiftIds.length ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-start"><span>02</span>${icon("star")}시작</button>
+      <button class="${startGiftCount ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-start"><span>02</span>${icon("star")}시작</button>
       <button class="${plan.observationNotes || plan.skillReplacement ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-observation"><span>03</span>${icon("eye")}관찰 · 교체</button>
       <button class="${readiness.readyFloors === floors.length ? "complete" : readiness.readyFloors || readiness.partialFloors ? "partial" : ""}" data-action="scroll-plan-section" data-target="plan-floors"><span>04</span>${icon("route")}층별 계획</button>
       <button class="${plan.steps.length || plan.closingNotes ? "complete" : "partial"}" data-action="scroll-plan-section" data-target="plan-actions"><span>05</span>${icon("flag")}실행</button>
@@ -1098,8 +1118,8 @@ function renderPlanEditor(deck) {
 
     <div class="plan-two-column" id="plan-start">
       <section class="panel plan-section">
-        <div class="panel-head"><div class="section-heading"><span>02</span><div><h2>시작 기프트</h2><small>런의 방향을 여는 확정 선택</small></div></div><button class="btn" data-action="choose-gift" data-scope="start">${icon("plus")}추가</button></div>
-        <div class="panel-body plan-gift-stage">${renderGiftChips(plan.startGiftIds, "start")}<p class="field-help">도감 기록용 목록입니다. 실제 게임의 시작 선택 가능 여부와 해금 조건은 런 시작 전에 확인하세요.</p></div>
+        <div class="panel-head"><div class="section-heading"><span>02</span><div><h2>시작 기프트</h2><small>키워드 3개와 관측 3개까지 분리해 준비</small></div></div><span class="start-gift-total">${startGiftCount}/${START_GIFT_LIMITS.total}</span></div>
+        <div class="panel-body plan-gift-stage">${renderStartGiftPlanner(plan)}</div>
       </section>
       <section class="panel plan-section recommendation-panel">
         <div class="panel-head"><div><h2>태그 일치 기프트</h2><span class="muted small">성립한 전투 태그만 사용 · 출전 ${deploymentAnalysis.activeCount}명</span></div><span class="recommendation-count">${recommendations.length}</span></div>
@@ -1178,6 +1198,50 @@ function renderGiftChips(ids, scope, floorIndex = "") {
     </span>`).join("")}</div>`;
 }
 
+function renderStartGiftPlanner(plan) {
+  const gifts = catalogItems("gift");
+  const keywordOptions = uniqueStrings([
+    ...START_GIFT_KEYWORDS,
+    ...observationGiftCandidates(gifts).map(startGiftKeywordForGift).filter(Boolean),
+  ]).map((keyword) => ({
+    keyword,
+    count: startKeywordGiftCandidates(gifts, keyword).length,
+  })).filter((item) => item.count > 0);
+  const startIds = plan.startGiftIds ?? [];
+  const observationIds = plan.observationGiftIds ?? [];
+  const total = planStartGiftIds(plan).length;
+  const selectedKeyword = plan.startGiftKeyword || startGiftKeywordForGift(giftById(startIds[0])) || "";
+  const startCandidateCount = selectedKeyword ? startKeywordGiftCandidates(gifts, selectedKeyword).filter((gift) => !startIds.includes(gift.id)).length : 0;
+  const observationCandidateCount = observationGiftCandidates(gifts).filter((gift) => !planStartGiftIds(plan).includes(gift.id)).length;
+  const mismatchedIds = selectedKeyword
+    ? startIds.filter((id) => {
+      const gift = giftById(id);
+      return gift && ![gift.archetype, ...(gift.keywords ?? [])].filter(Boolean).includes(selectedKeyword);
+    })
+    : [];
+  return `
+    <div class="start-gift-planner">
+      <section class="start-gift-block">
+        <div class="start-gift-block-head"><div><strong>키워드 선택</strong><span>선택한 키워드 풀에서 시작 기프트를 최대 ${START_GIFT_LIMITS.keyword}개 고릅니다.</span></div><em>${startIds.length}/${START_GIFT_LIMITS.keyword}</em></div>
+        <div class="start-keyword-grid">${keywordOptions.map(({ keyword, count }) => `<button class="${selectedKeyword === keyword ? "active" : ""}" data-action="set-start-keyword" data-keyword="${escapeHtml(keyword)}"><strong>${escapeHtml(keyword)}</strong><small>${count}개</small></button>`).join("")}</div>
+        <div class="start-gift-row">
+          <div class="start-gift-row-head"><span>${escapeHtml(selectedKeyword || "키워드 미선택")} 시작 기프트</span><button class="btn" data-action="choose-gift" data-scope="start" ${selectedKeyword && startIds.length < START_GIFT_LIMITS.keyword && total < START_GIFT_LIMITS.total && startCandidateCount ? "" : "disabled"}>${icon("plus")}추가</button></div>
+          ${renderGiftChips(startIds, "start")}
+          ${mismatchedIds.length ? `<div class="pack-gift-warning"><strong>현재 키워드와 다른 기프트 ${mismatchedIds.length}개</strong><span>${escapeHtml(mismatchedIds.map((id) => giftById(id)?.name ?? id).join(" · "))}</span></div>` : ""}
+        </div>
+      </section>
+      <section class="start-gift-block observation">
+        <div class="start-gift-block-head"><div><strong>관측</strong><span>관측으로 가져갈 수 있는 일반 기프트만 후보에 표시합니다.</span></div><em>${observationIds.length}/${START_GIFT_LIMITS.observation}</em></div>
+        <div class="start-gift-row">
+          <div class="start-gift-row-head"><span>관측 선택 기프트</span><button class="btn" data-action="choose-gift" data-scope="observation" ${observationIds.length < START_GIFT_LIMITS.observation && total < START_GIFT_LIMITS.total && observationCandidateCount ? "" : "disabled"}>${icon("plus")}추가</button></div>
+          ${renderGiftChips(observationIds, "observation")}
+        </div>
+      </section>
+      <p class="field-help">EXTREME 기준 시작 준비는 키워드 선택 최대 3개와 관측 최대 3개, 총 ${START_GIFT_LIMITS.total}개까지 기록합니다.</p>
+    </div>
+  `;
+}
+
 function themeConditions(pack) {
   const parts = [];
   if (pack.normalFloors?.length) parts.push(`노말 ${pack.normalFloors.join(", ")}층`);
@@ -1199,7 +1263,7 @@ function recommendedGifts(deck, plan, candidateIds = null) {
   const keywordCounts = new Map([...analysis.archetypeTags, ...analysis.specialTags]);
   const floors = activePlanFloors(plan);
   const selected = new Set([
-    ...(plan.startGiftIds ?? []),
+    ...planStartGiftIds(plan),
     ...floors.flatMap((floor) => floor.targetGiftIds ?? []),
   ]);
   return catalogItems("gift")
@@ -1610,8 +1674,24 @@ function modalConfig() {
     };
   }
   if (modal.type === "gift" && modal.scope === "start") {
-    const selected = new Set(selectedPlan()?.startGiftIds ?? []);
-    return { title: "시작 기프트 선택", action: "select-gift", items: catalogItems("gift").filter((gift) => !selected.has(gift.id)) };
+    const plan = selectedPlan();
+    const keyword = plan?.startGiftKeyword ?? "";
+    const selected = new Set(planStartGiftIds(plan));
+    return {
+      title: keyword ? `${keyword} 시작 기프트 선택` : "시작 키워드를 먼저 선택",
+      action: "select-gift",
+      items: startKeywordGiftCandidates(catalogItems("gift"), keyword).filter((gift) => !selected.has(gift.id)),
+      emptyMessage: keyword ? "이 키워드에서 더 고를 수 있는 시작 기프트가 없습니다." : "시작 섹션에서 키워드를 먼저 선택해 주세요.",
+    };
+  }
+  if (modal.type === "gift" && modal.scope === "observation") {
+    const selected = new Set(planStartGiftIds(selectedPlan()));
+    return {
+      title: "관측 기프트 선택",
+      action: "select-gift",
+      items: observationGiftCandidates(catalogItems("gift")).filter((gift) => !selected.has(gift.id)),
+      emptyMessage: "관측으로 고를 수 있는 기프트를 모두 선택했습니다.",
+    };
   }
   if (modal.type === "gift" && modal.scope === "runtime") {
     const selected = new Set(selectedPlan()?.acquiredGiftIds ?? []);
@@ -1861,7 +1941,7 @@ function renderRunnerModal() {
   if (!plan) return "";
   const floors = activePlanFloors(plan);
   if (ui.runnerFloor >= floors.length) ui.runnerFloor = Math.max(0, floors.length - 1);
-  const trackedGiftIds = uniqueStrings([...(plan.startGiftIds ?? []), ...floors.flatMap((item) => item.targetGiftIds ?? [])]);
+  const trackedGiftIds = uniqueStrings([...planStartGiftIds(plan), ...floors.flatMap((item) => item.targetGiftIds ?? [])]);
   const total = plan.steps.length + floors.length;
   const completed = plan.completedStepIds.length + floors.filter((item) => item.complete).length;
   const percent = total ? Math.round((completed / total) * 100) : 0;
@@ -2293,6 +2373,17 @@ app.addEventListener("click", async (event) => {
       keyword: "",
     };
     renderModal();
+  } else if (action === "set-start-keyword") {
+    const plan = selectedPlan();
+    const keyword = button.dataset.keyword ?? "";
+    if (plan && keyword) {
+      plan.startGiftKeyword = keyword;
+      const candidateIds = new Set(startKeywordGiftCandidates(catalogItems("gift"), keyword).map((gift) => gift.id));
+      plan.startGiftIds = (plan.startGiftIds ?? []).filter((id) => candidateIds.has(id)).slice(0, START_GIFT_LIMITS.keyword);
+      touchPlan(plan);
+      saveState();
+      render();
+    }
   } else if (action === "choose-theme") {
     modal = { type: "theme", scope: button.dataset.themeScope ?? "exact", floorIndex: Number(button.dataset.floorIndex), query: "", keyword: "", limit: 120 };
     renderModal();
@@ -2853,6 +2944,8 @@ function removeGiftFromPlan(dataset) {
   const plan = selectedPlan();
   if (dataset.scope === "start") {
     plan.startGiftIds = plan.startGiftIds.filter((id) => id !== dataset.id);
+  } else if (dataset.scope === "observation") {
+    plan.observationGiftIds = (plan.observationGiftIds ?? []).filter((id) => id !== dataset.id);
   } else {
     const floor = plan.floors[Number(dataset.floorIndex)];
     floor.targetGiftIds = floor.targetGiftIds.filter((id) => id !== dataset.id);
@@ -2866,7 +2959,29 @@ function addGiftToPlan(id) {
   const plan = selectedPlan();
   const returnToRunner = modal.scope === "runtime";
   if (modal.scope === "start") {
+    const keyword = plan.startGiftKeyword;
+    const candidateIds = new Set(startKeywordGiftCandidates(catalogItems("gift"), keyword).map((gift) => gift.id));
+    if (!keyword || !candidateIds.has(id)) {
+      toast("현재 시작 키워드에서 선택 가능한 기프트가 아닙니다.", true);
+      return;
+    }
+    if (plan.startGiftIds.length >= START_GIFT_LIMITS.keyword || planStartGiftIds(plan).length >= START_GIFT_LIMITS.total) {
+      toast("키워드 시작 기프트는 최대 3개, 전체 시작 준비는 최대 6개까지입니다.", true);
+      return;
+    }
     if (!plan.startGiftIds.includes(id)) plan.startGiftIds.push(id);
+  } else if (modal.scope === "observation") {
+    const candidateIds = new Set(observationGiftCandidates(catalogItems("gift")).map((gift) => gift.id));
+    if (!candidateIds.has(id)) {
+      toast("관측으로 선택 가능한 기프트가 아닙니다.", true);
+      return;
+    }
+    plan.observationGiftIds ??= [];
+    if (plan.observationGiftIds.length >= START_GIFT_LIMITS.observation || planStartGiftIds(plan).length >= START_GIFT_LIMITS.total) {
+      toast("관측 기프트는 최대 3개, 전체 시작 준비는 최대 6개까지입니다.", true);
+      return;
+    }
+    if (!planStartGiftIds(plan).includes(id)) plan.observationGiftIds.push(id);
   } else if (modal.scope === "runtime") {
     if (!plan.acquiredGiftIds.includes(id)) plan.acquiredGiftIds.push(id);
     plan.giftEnhancements[id] ??= 0;
@@ -2952,6 +3067,7 @@ async function deleteCatalogItem(type, id) {
     state.catalog.gifts = collection.filter((entry) => entry.id !== id);
     for (const plan of state.plans) {
       plan.startGiftIds = plan.startGiftIds.filter((giftId) => giftId !== id);
+      plan.observationGiftIds = (plan.observationGiftIds ?? []).filter((giftId) => giftId !== id);
       for (const floor of plan.floors) {
         floor.targetGiftIds = floor.targetGiftIds.filter((giftId) => giftId !== id);
       }
