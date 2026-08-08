@@ -525,8 +525,7 @@ function normalizeStartGiftPlan(plan) {
     .filter((id) => !plan.startGiftIds.includes(id))
     .slice(0, START_GIFT_LIMITS.observation);
 
-  const keyword = String(plan.startGiftKeyword ?? "").trim();
-  plan.startGiftKeyword = keyword || startGiftKeywordForGift(giftById(plan.startGiftIds[0])) || "";
+  plan.startGiftKeyword = String(plan.startGiftKeyword ?? "").trim();
   return plan;
 }
 
