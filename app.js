@@ -1,7 +1,7 @@
-import { decodeTeamCode, encodeTeamCode } from "./team-code.js?v=1.0.2";
-import { RUN_MODES, START_GIFT_KEYWORDS, START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, runModeById, runModeForPlan, startGiftKeywordForGift, startKeywordGiftCandidates, themeGiftCandidateIds } from "./planner-rules.js?v=1.0.2";
-import { decodePlanCode, encodePlanCode } from "./plan-code.js?v=1.0.2";
-import { APP_RELEASE } from "./release-notes.js?v=1.0.2";
+import { decodeTeamCode, encodeTeamCode } from "./team-code.js?v=1.0.3";
+import { RUN_MODES, START_GIFT_KEYWORDS, START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, runModeById, runModeForPlan, startGiftKeywordForGift, startKeywordGiftCandidates, themeGiftCandidateIds } from "./planner-rules.js?v=1.0.3";
+import { decodePlanCode, encodePlanCode } from "./plan-code.js?v=1.0.3";
+import { APP_RELEASE } from "./release-notes.js?v=1.0.3";
 
 const STORAGE_KEY = "limbus-local-state-v1";
 const MEDIA_DB = "limbus-local-media-v1";
@@ -1123,7 +1123,7 @@ function renderPlanEditor(deck) {
       <section class="panel plan-section recommendation-panel">
         <div class="panel-head"><div><h2>태그 일치 기프트</h2><span class="muted small">성립한 전투 태그만 사용 · 출전 ${deploymentAnalysis.activeCount}명</span></div><span class="recommendation-count">${recommendations.length}</span></div>
         <div class="panel-body recommendation-list">
-          ${!plannedPacks.length ? '<div class="recommendation-empty"><strong>현재 층의 팩 후보를 먼저 정하세요.</strong><span>확정 팩 또는 6~10층 우선순위 팩 안에서만 기프트를 대조합니다.</span></div>' : recommendations.length ? recommendations.slice(0, 8).map(({ gift, matches }) => `
+          ${!plannedPacks.length ? '<div class="recommendation-empty"><strong>현재 층의 팩 후보를 먼저 정하세요.</strong><span>확정 팩 또는 5~10층 우선순위 팩 안에서만 기프트를 대조합니다.</span></div>' : recommendations.length ? recommendations.slice(0, 8).map(({ gift, matches }) => `
             <article class="recommendation-item">
               ${imageMarkup(gift.imageId, gift.name, gift.name.slice(0, 1), "recommendation-image", gift.imagePath)}
               <button class="recommendation-copy" data-action="view-gift" data-id="${gift.id}"><strong>${escapeHtml(gift.name)}</strong><span>${escapeHtml([gift.tier !== "-" ? `${gift.tier}등급` : "", ...matches].filter(Boolean).join(" · "))}</span></button>

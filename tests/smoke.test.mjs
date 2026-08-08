@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeTeamCode, encodeTeamCode, TEAM_CODE_SAMPLE } from "../team-code.js";
 import { decodePlanCode, encodePlanCode, PLAN_CODE_PREFIX } from "../plan-code.js";
-import { OBSERVATION_GIFT_TIERS, START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, startKeywordGiftCandidates, themeGiftCandidateIds } from "../planner-rules.js";
+import { ADAPTIVE_PACK_FLOORS, OBSERVATION_GIFT_TIERS, START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, startKeywordGiftCandidates, themeGiftCandidateIds } from "../planner-rules.js";
 import { APP_RELEASE } from "../release-notes.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -89,18 +89,21 @@ assert.equal(planFloorCount({ runMode: "PARALLEL", floors }), 10);
 assert.equal(planFloorCount({ runMode: "EXTREME", floors }), 15);
 assert.equal(activePlanFloors({ runMode: "EXTREME", floors }).length, 15);
 assert.equal(isAdaptiveFloor({ runMode: "EXTREME" }, 6), true);
-assert.equal(isAdaptiveFloor({ runMode: "EXTREME" }, 5), false);
-assert.equal(floorPlanState({ runMode: "EXTREME" }, { floor: 6, priorityPackIds: ["theme-1"], targetGiftIds: [], notes: "회피 기준" }), "ready");
-assert.equal(floorPlanState({ runMode: "EXTREME" }, { floor: 6, priorityPackIds: [], targetGiftIds: [], notes: "" }), "empty");
+assert.equal(isAdaptiveFloor({ runMode: "EXTREME" }, 5), true);
+assert.equal(isAdaptiveFloor({ runMode: "HARD" }, 5), false);
+assert.equal(floorPlanState({ runMode: "EXTREME" }, { floor: 5, priorityPackIds: ["theme-1"], targetGiftIds: [], notes: "회피 기준" }), "ready");
+assert.equal(floorPlanState({ runMode: "EXTREME" }, { floor: 5, priorityPackIds: [], targetGiftIds: [], notes: "" }), "empty");
 assert.ok(availableThemePacks(catalog.themePacks, { runMode: "NORMAL" }, 1).every((pack) => pack.normalFloors.includes(1)));
 assert.ok(availableThemePacks(catalog.themePacks, { runMode: "EXTREME" }, 15).every((pack) => pack.extremeFloors.includes(15)));
 for (const mode of ["NORMAL", "HARD", "PARALLEL", "EXTREME"]) {
   assert.ok(availableThemePacks(catalog.themePacks, { runMode: mode }, 5).every((pack) => !pack.name.replaceAll(/[^가-힣]/g, "").includes("뽕황")));
 }
-const parallelFloor5Ids = availableThemePacks(catalog.themePacks, { runMode: "PARALLEL" }, 5).map((pack) => pack.id);
-for (let floor = 6; floor <= 10; floor += 1) {
-  const availableIds = new Set(availableThemePacks(catalog.themePacks, { runMode: "PARALLEL" }, floor).map((pack) => pack.id));
-  assert.ok(parallelFloor5Ids.every((id) => availableIds.has(id)), `평행중첩 ${floor}층이 5층 테마팩 전체를 이어받지 못했습니다.`);
+for (const mode of ["PARALLEL", "EXTREME"]) {
+  const floor5Ids = availableThemePacks(catalog.themePacks, { runMode: mode }, 5).map((pack) => pack.id).sort();
+  for (const floor of ADAPTIVE_PACK_FLOORS) {
+    const availableIds = availableThemePacks(catalog.themePacks, { runMode: mode }, floor).map((pack) => pack.id).sort();
+    assert.deepEqual(availableIds, floor5Ids, `${mode} ${floor}층 변동 팩 풀이 5층과 다릅니다.`);
+  }
 }
 
 const grosshammer = catalog.identities.find((item) => Number(item.gameId) === 10504);

@@ -15,6 +15,7 @@ export const START_GIFT_LIMITS = {
 
 export const START_GIFT_KEYWORDS = ["화상", "출혈", "진동", "파열", "침잠", "호흡", "충전"];
 export const OBSERVATION_GIFT_TIERS = ["I", "II", "III"];
+export const ADAPTIVE_PACK_FLOORS = [5, 6, 7, 8, 9, 10];
 
 export function runModeById(id) {
   return RUN_MODES.find((mode) => mode.id === id) ?? RUN_MODES[1];
@@ -56,7 +57,7 @@ export function activePlanFloors(plan) {
 export function isAdaptiveFloor(plan, floorNumber) {
   const mode = runModeForPlan(plan);
   const floor = Number(floorNumber);
-  return (mode === "PARALLEL" || mode === "EXTREME") && floor >= 6 && floor <= 10;
+  return (mode === "PARALLEL" || mode === "EXTREME") && ADAPTIVE_PACK_FLOORS.includes(floor);
 }
 
 export function floorPlanState(plan, floor) {
@@ -86,8 +87,8 @@ export function availableThemePacks(themePacks, plan, floorNumber) {
     if (!isObservableThemePack(pack)) return false;
     if (mode === "NORMAL") return pack.normalFloors?.includes(floor);
     if (mode === "HARD") return pack.hardFloors?.includes(floor);
-    if ((mode === "PARALLEL" || mode === "EXTREME") && floor >= 6 && floor <= 10) {
-      return pack.hardFloors?.includes(floor) || pack.hardFloors?.includes(5);
+    if ((mode === "PARALLEL" || mode === "EXTREME") && ADAPTIVE_PACK_FLOORS.includes(floor)) {
+      return ADAPTIVE_PACK_FLOORS.some((candidateFloor) => pack.hardFloors?.includes(candidateFloor));
     }
     if (mode === "PARALLEL" || floor <= 10) return pack.hardFloors?.includes(floor);
     return pack.extremeFloors?.includes(floor);
