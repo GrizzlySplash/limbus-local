@@ -1,9 +1,9 @@
 export const APP_RELEASE = {
-  version: "1.0.1",
+  version: "1.0.2",
   codename: "MIRROR PROTOCOL",
   releasedAt: "2026-08-08",
-  title: "층별 계획 탐색 안정화",
-  summary: "후반 층을 선택할 때 층 목록이 1층으로 되돌아가던 문제를 고쳤습니다. 데스크톱의 세로 위치와 모바일의 가로 위치가 모두 유지됩니다.",
+  title: "시작 기프트와 관측 후보 정리",
+  summary: "시작 기프트를 키워드 선택과 관측 선택으로 나누고, 관측 후보를 실제 1~3등급 선택 규칙에 맞췄습니다.",
   sections: [
     {
       title: "덱 정체성",

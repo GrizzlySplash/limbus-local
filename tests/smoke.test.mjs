@@ -9,6 +9,8 @@ import { APP_RELEASE } from "../release-notes.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const catalog = JSON.parse(await readFile(path.join(root, "data", "catalog.json"), "utf8"));
+const indexHtml = await readFile(path.join(root, "index.html"), "utf8");
+const appSource = await readFile(path.join(root, "app.js"), "utf8");
 
 assert.equal(catalog.identities.length, 184, "인격 수가 예상과 다릅니다.");
 assert.equal(catalog.egos.length, 109, "E.G.O 수가 예상과 다릅니다.");
@@ -194,4 +196,9 @@ console.log(`PASS: 플랜 코드 왕복 변환 및 진행 상태 제외`);
 console.log(`PASS: 로컬 이미지 ${assetPaths.size - missingAssets.length}/${assetPaths.size}개 (${missingAssets.length}개는 글자 대체 표시)`);
 assert.match(APP_RELEASE.version, /^\d+\.\d+\.\d+$/, "릴리스 버전은 SemVer 형식이어야 합니다.");
 assert.ok(APP_RELEASE.sections.length >= 4, "업데이트 노트에 주요 변경 영역이 있어야 합니다.");
+assert.ok(indexHtml.includes(`styles.css?v=${APP_RELEASE.version}`), "스타일시트 캐시 키가 릴리스 버전과 다릅니다.");
+assert.ok(indexHtml.includes(`app.js?v=${APP_RELEASE.version}`), "앱 캐시 키가 릴리스 버전과 다릅니다.");
+for (const moduleName of ["team-code.js", "planner-rules.js", "plan-code.js", "release-notes.js"]) {
+  assert.ok(appSource.includes(`${moduleName}?v=${APP_RELEASE.version}`), `${moduleName} 캐시 키가 릴리스 버전과 다릅니다.`);
+}
 console.log(`PASS: Limbus Local v${APP_RELEASE.version} 업데이트 노트`);
