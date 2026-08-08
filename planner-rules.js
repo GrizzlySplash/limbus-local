@@ -14,6 +14,7 @@ export const START_GIFT_LIMITS = {
 };
 
 export const START_GIFT_KEYWORDS = ["화상", "출혈", "진동", "파열", "침잠", "호흡", "충전"];
+export const OBSERVATION_GIFT_TIERS = ["I", "II", "III"];
 
 export function runModeById(id) {
   return RUN_MODES.find((mode) => mode.id === id) ?? RUN_MODES[1];
@@ -99,6 +100,14 @@ export function themeGiftCandidateIds(pack) {
 }
 
 export function isObservationGiftCandidate(gift) {
+  if (!OBSERVATION_GIFT_TIERS.includes(gift?.tier)) return false;
+  if ((gift?.recipe ?? []).length || (gift?.effectTags ?? []).includes("합성")) return false;
+  if (String(gift?.name ?? "").includes("잔영")) return false;
+  const curseText = [gift?.name, gift?.archetype, gift?.acquisition, ...(gift?.keywords ?? []), ...(gift?.effectTags ?? [])].filter(Boolean).join(" ");
+  return !curseText.includes("저주");
+}
+
+function isStartKeywordGiftCandidate(gift) {
   return gift?.availability === "general" && gift?.tier !== "-";
 }
 
@@ -109,7 +118,7 @@ export function startGiftKeywordForGift(gift) {
 
 export function startKeywordGiftCandidates(gifts, keyword) {
   if (!keyword) return [];
-  return gifts.filter((gift) => isObservationGiftCandidate(gift)
+  return gifts.filter((gift) => isStartKeywordGiftCandidate(gift)
     && [gift.archetype, ...(gift.keywords ?? [])].filter(Boolean).includes(keyword));
 }
 

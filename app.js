@@ -1230,7 +1230,7 @@ function renderStartGiftPlanner(plan) {
         </div>
       </section>
       <section class="start-gift-block observation">
-        <div class="start-gift-block-head"><div><strong>관측</strong><span>관측으로 가져갈 수 있는 일반 기프트만 후보에 표시합니다.</span></div><em>${observationIds.length}/${START_GIFT_LIMITS.observation}</em></div>
+        <div class="start-gift-block-head"><div><strong>관측</strong><span>1~3등급 중 합성, 저주, EX, 잔영 기프트를 제외한 후보만 표시합니다.</span></div><em>${observationIds.length}/${START_GIFT_LIMITS.observation}</em></div>
         <div class="start-gift-row">
           <div class="start-gift-row-head"><span>관측 선택 기프트</span><button class="btn" data-action="choose-gift" data-scope="observation" ${observationIds.length < START_GIFT_LIMITS.observation && total < START_GIFT_LIMITS.total && observationCandidateCount ? "" : "disabled"}>${icon("plus")}추가</button></div>
           ${renderGiftChips(observationIds, "observation")}

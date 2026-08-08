@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeTeamCode, encodeTeamCode, TEAM_CODE_SAMPLE } from "../team-code.js";
 import { decodePlanCode, encodePlanCode, PLAN_CODE_PREFIX } from "../plan-code.js";
-import { START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, startKeywordGiftCandidates, themeGiftCandidateIds } from "../planner-rules.js";
+import { OBSERVATION_GIFT_TIERS, START_GIFT_LIMITS, activePlanFloors, availableThemePacks, createPlanFloors, floorPlanState, isAdaptiveFloor, observationGiftCandidates, planFloorCount, planStartGiftIds, startKeywordGiftCandidates, themeGiftCandidateIds } from "../planner-rules.js";
 import { APP_RELEASE } from "../release-notes.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -66,7 +66,14 @@ assert.deepEqual(themeGiftCandidateIds({ availableGiftIds: ["gift-1", "gift-1", 
 assert.deepEqual(themeGiftCandidateIds({ giftIds: ["gift-3"] }), ["gift-3"], "이전 테마팩 데이터도 전용 기프트로 대체 표시해야 합니다.");
 assert.equal(START_GIFT_LIMITS.total, 6, "시작 기프트 총 선택 한도는 6개여야 합니다.");
 assert.ok(startKeywordGiftCandidates(catalog.gifts, "화상").every((gift) => gift.availability === "general" && [gift.archetype, ...(gift.keywords ?? [])].includes("화상")), "화상 시작 기프트 후보가 일반 키워드 풀로 제한되지 않았습니다.");
-assert.ok(observationGiftCandidates(catalog.gifts).every((gift) => gift.availability === "general"), "관측 후보는 일반 기프트만 포함해야 합니다.");
+const observationCandidates = observationGiftCandidates(catalog.gifts);
+assert.ok(observationCandidates.every((gift) => OBSERVATION_GIFT_TIERS.includes(gift.tier)), "관측 후보는 1~3등급 기프트만 포함해야 합니다.");
+assert.ok(observationCandidates.every((gift) => !(gift.recipe?.length) && !gift.effectTags?.includes("합성")), "관측 후보에 합성 기프트가 포함되었습니다.");
+assert.ok(observationCandidates.every((gift) => !gift.name.includes("잔영")), "관측 후보에 잔영 기프트가 포함되었습니다.");
+assert.ok(observationCandidates.every((gift) => ![gift.name, gift.archetype, gift.acquisition, ...(gift.keywords ?? []), ...(gift.effectTags ?? [])].filter(Boolean).join(" ").includes("저주")), "관측 후보에 저주 기프트가 포함되었습니다.");
+assert.ok(catalog.gifts.some((gift) => gift.availability === "themed" && observationCandidates.some((candidate) => candidate.id === gift.id)), "관측 후보에는 조건에 맞는 테마 기프트도 포함되어야 합니다.");
+assert.equal(observationCandidates.some((gift) => gift.name === "어두운 잔영"), false, "1등급 잔영도 관측 후보에서 제외해야 합니다.");
+assert.equal(observationCandidates.some((gift) => gift.name === "저주 인형"), false, "저주 기프트는 관측 후보에서 제외해야 합니다.");
 assert.deepEqual(planStartGiftIds({ startGiftIds: ["gift-a", "gift-b", "gift-a"], observationGiftIds: ["gift-c", "gift-d"] }), ["gift-a", "gift-b", "gift-c", "gift-d"]);
 const temptationImage = await readFile(path.join(root, "assets", "catalog", "themes", "1024.png"));
 assert.equal(temptationImage.readUInt32BE(16), 380, "테마팩 전용 이미지 너비가 다릅니다.");
